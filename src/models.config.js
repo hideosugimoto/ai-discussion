@@ -33,6 +33,15 @@ export const MODEL_PRICING = {
   // context tier is 2x input / 1.5x output; this app's prompts stay far below
   // 272k, so only the short-context rates are modelled.
   "gpt-6.1-sol":             { input: 2.00, output: 10.00 },
+  // GPT-6.1 Terra is exactly half of Sol ($1/$5) and carries no promotional
+  // label (re-verified on the pricing page above on 2026-10-29, together with
+  // the four gpt-6* rows around it; the page's only promo note still covers
+  // gpt-5.6-sol alone). Registered so the detector stays quiet and the row is
+  // ready, but deliberately NOT routed: the model docs position it as the
+  // fast/efficient tier ("visual reasoning, precise computer use, clear,
+  // natural writing"), not as an upgrade over Sol's "near-Astra performance
+  // for complex work", and no panel-turn quality comparison has been run.
+  "gpt-6.1-terra":           { input: 1.00, output: 5.00  },
   "gpt-6-sol":               { input: 2.00, output: 10.00 },
   "gpt-6-astra":             { input: 10.00, output: 50.00 },
   "gpt-6-luna":              { input: 0.10, output: 0.50  },
@@ -88,6 +97,7 @@ export const MODEL_LABELS = {
   "claude-haiku-4-5-20251001": "Haiku 4.5",
   // OpenAI
   "gpt-6.1-sol":               "GPT-6.1 Sol",
+  "gpt-6.1-terra":             "GPT-6.1 Terra",
   "gpt-6-sol":                 "GPT-6 Sol",
   "gpt-6-astra":               "GPT-6 Astra",
   "gpt-6-luna":                "GPT-6 Luna",

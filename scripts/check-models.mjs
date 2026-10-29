@@ -101,8 +101,9 @@ function extractVersion(id) {
   return null;
 }
 
-// Highest version we already track per provider. Newer is "new"; same-or-older
-// is a previous generation we deliberately don't list anymore.
+// Highest version we already track per provider. That version or newer is
+// "new" (see the >= in collectUnknown); anything below it is a previous
+// generation we deliberately don't list anymore.
 function maxKnownVersionByProvider(known) {
   const max = { anthropic: 0, openai: 0, google: 0 };
   for (const id of known) {
@@ -168,10 +169,19 @@ async function collectUnknown() {
         .filter((id) => isMainSeries(provider, id))
         // Drop dated snapshots — model release events, not new models
         .filter((id) => !isDatedSnapshot(id))
-        // Strictly newer generation than what we already track
+        // The generation we already track, or newer. ">=" and not ">" because
+        // a provider can add a new SERIES at a version we already have:
+        // gpt-6.1-terra shipped alongside the tracked gpt-6.1-sol (both parse
+        // as 6.1), and the old strict ">" dropped it — it sat unregistered and
+        // unreported from its release until 2026-10-29, when a manual probe
+        // without this filter found it. Known ids are already filtered out
+        // above, so an equal version can only be a series we don't track yet.
+        // Remaining blind spot: ids whose series name isn't numeric
+        // (gemini-omni-1.1-flash, gemini-nano-banana-2.1) are unparseable for
+        // extractVersion and are still dropped.
         .filter((id) => {
           const v = extractVersion(id);
-          return v !== null && v > maxKnown[provider];
+          return v !== null && v >= maxKnown[provider];
         });
       if (unknown.length) result.unknown[provider] = unknown.sort();
     } catch (e) {
