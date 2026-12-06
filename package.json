@@ -28,7 +28,7 @@
     "husky": "^9.1.7",
     "vite": "^5.0.0",
     "vite-plugin-subresource-integrity": "^0.0.12",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.11"
   },
   "overrides": {
     "@xmldom/xmldom": ">=0.8.15"
