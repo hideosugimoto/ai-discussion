@@ -14,6 +14,7 @@
 //   OPENAI_API_KEY     OpenAI    — optional
 //   GOOGLE_AI_API_KEY  Google    — optional
 
+import fs from "node:fs";
 import { MODEL_PRICING, VALIDATION_MODELS } from "../src/models.config.js";
 
 const FAMILIES = {
@@ -48,16 +49,37 @@ function isDatedSnapshot(id) {
   return /-\d{8}$/.test(id) || /-\d{4}-\d{2}-\d{2}$/.test(id);
 }
 
-// Special-purpose variants (search, transcription, TTS, etc.) that aren't the
-// general-purpose chat models we route the discussion through.
+// Special-purpose variants that aren't the general-purpose chat models we
+// route the discussion through. Each addition below was checked against the
+// provider's own models/pricing page on 2026-12-06 before being filtered out —
+// filtering by guesswork is how a real flagship gets silently dropped.
+//   OpenAI:  gpt-image-*  = Images section; gpt-live-*     = Voice and speech;
+//            *-healthcare = "Specialized models > Healthcare model
+//            configurations" (and its price is promotional with no published
+//            post-promo rate, so it could not be registered anyway).
+//   Google:  nano-banana  = image generation; omni-*-flash  = video generation;
+//            robotics-er  = embodied reasoning; decision-*   = Decisions API
+//            (zero output tokens); transcribe = speech-to-text.
+// Deliberately NOT filtered, because the pages present them as general-purpose
+// text models: gpt-5.x-pro, gemini-3.5-flash-lite, gemini-3-flash-preview,
+// gemini-3.1-pro-preview.
 function isVariant(provider, id) {
   if (provider === "openai") {
-    return /(search-preview|transcribe|tts|realtime|audio|codex|chat-latest|instruct|embedding|moderation|dall-e|whisper|babbage|davinci)/i.test(id);
+    return /(search-preview|transcribe|tts|realtime|audio|codex|chat-latest|instruct|embedding|moderation|dall-e|whisper|babbage|davinci|healthcare|^gpt-image-|^gpt-live-)/i.test(id);
   }
   if (provider === "google") {
-    return /(embedding|tts|live|imagen|veo|aqa|text-bison|chat-bison|image|customtools|vision-only)/i.test(id);
+    return /(embedding|tts|live|imagen|veo|aqa|text-bison|chat-bison|image|customtools|vision-only|nano-banana|omni|robotics|decision|transcribe)/i.test(id);
   }
   return false;
+}
+
+// Floating aliases ("gemini-flash-latest", "gpt-*-chat-latest") point at
+// whatever model the provider currently considers newest. They are pointers,
+// not releases: reporting one would ask us to register a price for a target
+// that can change under us. The models page does not name their target, so
+// there is nothing to verify a price against either.
+function isAlias(id) {
+  return /-latest$/.test(id);
 }
 
 // Only the main chat-completion series count as "main": Claude
@@ -101,8 +123,9 @@ function extractVersion(id) {
   return null;
 }
 
-// Highest version we already track per provider. Newer is "new"; same-or-older
-// is a previous generation we deliberately don't list anymore.
+// Highest version we already track per provider. That version or newer is
+// "new" (see the >= in collectUnknown); anything below it is a previous
+// generation we deliberately don't list anymore.
 function maxKnownVersionByProvider(known) {
   const max = { anthropic: 0, openai: 0, google: 0 };
   for (const id of known) {
@@ -148,7 +171,7 @@ const FETCHERS = {
 async function collectUnknown() {
   const known = knownIds();
   const maxKnown = maxKnownVersionByProvider(known);
-  const result = { unknown: {}, skipped: [], errors: [] };
+  const result = { unknown: {}, unclassified: {}, skipped: [], errors: [] };
 
   for (const [provider, { envKey, fn }] of Object.entries(FETCHERS)) {
     const apiKey = process.env[envKey];
@@ -159,7 +182,7 @@ async function collectUnknown() {
     try {
       const raw = await fn(apiKey);
       const ids = raw.map((id) => normalizeId(provider, id));
-      const unknown = ids
+      const candidates = ids
         // Same provider only
         .filter((id) => familyOf(id) === provider)
         // Not in our config
@@ -168,12 +191,32 @@ async function collectUnknown() {
         .filter((id) => isMainSeries(provider, id))
         // Drop dated snapshots — model release events, not new models
         .filter((id) => !isDatedSnapshot(id))
-        // Strictly newer generation than what we already track
-        .filter((id) => {
-          const v = extractVersion(id);
-          return v !== null && v > maxKnown[provider];
-        });
+        // Drop floating aliases — pointers, not releases
+        .filter((id) => !isAlias(id));
+
+      // The generation we already track, or newer. ">=" and not ">" because a
+      // provider can add a new SERIES at a version we already have:
+      // gpt-6.1-terra shipped alongside the tracked gpt-6.1-sol (both parse as
+      // 6.1), and a strict ">" dropped it — it sat unregistered and unreported
+      // from its release until 2026-10-29, when a manual probe without the
+      // filter found it. The same bug hid gemini-4-carbon / -neon / -hydrogen
+      // behind the tracked gemini-4-argon for weeks. Known ids are filtered
+      // out above, so an equal version can only be a series we don't track.
+      const unknown = candidates.filter((id) => {
+        const v = extractVersion(id);
+        return v !== null && v >= maxKnown[provider];
+      });
       if (unknown.length) result.unknown[provider] = unknown.sort();
+
+      // Ids whose series name isn't numeric (a hypothetical "gemini-helium" or
+      // "gpt-vega") can't be version-compared. These used to be dropped in
+      // silence, which is the same failure mode as the ">" bug: a whole new
+      // flagship series could ship and never be reported. They are surfaced in
+      // their own section instead, for a human to classify once. Everything
+      // currently in this shape is a known specialty model or alias and is
+      // already filtered above, so this section is empty in steady state.
+      const unparseable = candidates.filter((id) => extractVersion(id) === null);
+      if (unparseable.length) result.unclassified[provider] = unparseable.sort();
     } catch (e) {
       result.errors.push({ provider, message: e.message });
     }
@@ -208,7 +251,18 @@ function buildReport(result) {
     sections.push(`### ${label}\n` + ids.map((id) => `- \`${id}\``).join("\n"));
   }
 
-  const total = Object.values(result.unknown).reduce((n, ids) => n + ids.length, 0);
+  for (const [provider, ids] of Object.entries(result.unclassified)) {
+    const label = FAMILIES[provider].label;
+    sections.push(
+      `### ${label} — バージョン判定不能（要分類）\n` +
+      "系列名に数字が無く、追跡済み世代と比較できなかった ID。公式ページで汎用チャットの\n" +
+      "主力かを確認し、主力なら登録、そうでなければ `isVariant` / `isAlias` に追加する。\n" +
+      ids.map((id) => `- \`${id}\``).join("\n"),
+    );
+  }
+
+  const total = Object.values(result.unknown).reduce((n, ids) => n + ids.length, 0)
+    + Object.values(result.unclassified).reduce((n, ids) => n + ids.length, 0);
   const link = runLink();
 
   const meta = [`**検出日時:** ${detectedAtJst()}　・　**検出数:** ${total} 件`];
@@ -266,7 +320,15 @@ async function main() {
   // Always print machine-readable JSON to stderr so workflows can inspect it
   console.error(JSON.stringify(result, null, 2));
 
-  const hasNew = Object.keys(result.unknown).length > 0;
+  // CHECK_MODELS_JSON を設定すると同じ JSON をファイルにも書く。自動更新
+  // ワークフローはこのファイルを読んで対象 ID を渡す（stderr を切り出すより
+  // 壊れにくい）。
+  if (process.env.CHECK_MODELS_JSON) {
+    fs.writeFileSync(process.env.CHECK_MODELS_JSON, JSON.stringify(result, null, 2));
+  }
+
+  const hasNew =
+    Object.keys(result.unknown).length > 0 || Object.keys(result.unclassified).length > 0;
   if (!hasNew) {
     console.error("[check-models] no new models");
     return 0;

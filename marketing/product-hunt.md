@@ -21,7 +21,7 @@
 
 ## Description (260 chars max for the gallery card)
 
-> Stop asking just one AI. **3 AI Discussion** lets Claude Opus 5.5, GPT-6.1 Sol, and Gemini 3.8 Flash debate the same topic in parallel — then a neutral AI **judges it with a confidence level** and **stress-tests the verdict against the strongest counter-argument**. One click re-judges if it breaks. ¥980/month, no API keys. Open-source.
+> Stop asking just one AI. **3 AI Discussion** lets Claude <!--M:best.claude-->Opus 5.5<!--/M-->, <!--M:best.chatgpt-->GPT-6.2 Sol<!--/M-->, and Gemini <!--M:best.gemini-->3.8 Flash<!--/M--> debate the same topic in parallel — then a neutral AI **judges it with a confidence level** and **stress-tests the verdict against the strongest counter-argument**. One click re-judges if it breaks. ¥980/month, no API keys. Open-source.
 
 ---
 
