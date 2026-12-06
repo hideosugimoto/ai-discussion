@@ -1,0 +1,118 @@
+# Daily canary: is every routed model still answering?
+#
+# Why: on 2026-12-06 both Gemini models were returning
+# "402 Your prepayment credits are depleted" and nothing in this repository
+# noticed. The proxy turns an upstream failure into a sanitized 502 and
+# records nothing (functions/api/chat/stream.js), so a dead provider key is
+# invisible until someone runs the smoke test by hand.
+#
+# This opens an issue the moment a routed model stops answering, and closes it
+# when it recovers, so the state of the keys is visible without asking.
+#
+# SCOPE — read this before trusting a green run: the canary exercises the keys
+# in THIS REPOSITORY'S GitHub Secrets. The production Worker uses the keys in
+# Cloudflare's secret store. If those are different keys, a green canary does
+# NOT prove production is healthy. Keep them the same key, or treat this as a
+# check on the development keys only.
+#
+# Cost: one ~30-token request per routed model per day (7 models today).
+name: Key canary
+
+on:
+  schedule:
+    # 毎日 00:20 UTC (= 09:20 JST)。model-autoupdate (00:00 UTC) と重ならせない。
+    - cron: "20 0 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: key-canary
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+
+      - name: Smoke test every routed model
+        id: smoke
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_API_KEY: ${{ secrets.GOOGLE_AI_API_KEY }}
+        run: |
+          set +e
+          node scripts/smoke-models.mjs > smoke.log 2>&1
+          status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          cat smoke.log
+          exit 0
+
+      - name: Open or update the outage issue
+        if: steps.smoke.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          today=$(TZ=Asia/Tokyo date "+%Y-%m-%d %H:%M")
+          body=$(mktemp)
+          {
+            echo "## routed モデルが応答していません"
+            echo
+            echo "**検出:** ${today} (JST)　・　**ラン:** ${RUN_URL}"
+            echo
+            echo '```'
+            # Only the result lines: the log holds answer text, which is noise here.
+            grep -E "^(OK|FAIL|SKIP|\[smoke)" smoke.log || cat smoke.log
+            echo '```'
+            echo
+            echo "### 見かた"
+            echo "- \`BILLING/QUOTA 402/429\` … プロバイダ側の残高・請求・レート制限。リポジトリ側では直らない。各社のコンソールで対処する"
+            echo "- それ以外の \`HTTP\` … モデル側の仕様変更やパラメータ非対応の可能性。\`src/models.config.js\` の該当モデルを確認する"
+            echo "- \`empty answer text\` … 応答は返ったが本文が無い。2026-10 の Claude 5.5 でトライアルが本文を返さなくなったのと同じ形"
+            echo
+            echo "### 注意"
+            echo "このカナリアが見ているのは GitHub Secrets のキー。本番 Worker は Cloudflare のシークレットを使うため、"
+            echo "別のキーなら本番の状態は保証しない。"
+          } > "$body"
+          existing=$(gh issue list --label "provider-outage" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body"
+          else
+            gh label create "provider-outage" --color "B60205" --description "A routed model stopped answering" 2>/dev/null || true
+            gh issue create --title "🚨 routed モデルが応答していません (${today})" --label "provider-outage" --body-file "$body"
+          fi
+
+      # Fail the run so GitHub's own notification (mail / mobile) fires. The
+      # issue above is the detail; this is what actually reaches you.
+      - name: Fail the run so the notification fires
+        if: steps.smoke.outputs.status != '0'
+        run: |
+          echo "::error::a routed model is not answering — see the provider-outage issue"
+          exit 1
+
+      # Self-resetting: a recovered canary closes the issue it opened, so an
+      # open provider-outage issue always means "broken right now".
+      - name: Close the outage issue on recovery
+        if: steps.smoke.outputs.status == '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh issue list --label "provider-outage" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "全 routed モデルが応答を返したのでクローズします: ${RUN_URL}"
+          else
+            echo "all routed models answered; no open outage issue"
+          fi
