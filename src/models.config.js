@@ -14,6 +14,9 @@
 // go through pricingFor(), or a promo that has expired keeps under-charging
 // (i.e. the proxy eats the difference).
 export const MODEL_PRICING = {
+  // scripts/apply-model-updates.mjs が、検証済みの数値だけを次の行の直下に
+  // 挿入する。手書きの行はこのアンカーより下のどこにでも置ける（既存行は動かない）。
+  // [auto:pricing] 自動登録された行はこの下に入る。
   // Anthropic — verified against platform.claude.com/docs/en/about-claude/pricing
   // on 2026-10-18. Cache reads are NOT a flat 0.1x any more: Opus 5.5 and
   // Sonnet 5.5 read at 0.05x, which anthropicCacheReadMultiplier() carries.
@@ -109,6 +112,7 @@ export const MODEL_PRICING = {
 // scripts/sync-model-displays.mjs generator). Change a routing tag below and
 // every surface follows — no hunting for hardcoded strings.
 export const MODEL_LABELS = {
+  // [auto:labels] 自動登録された行はこの下に入る。
   // Anthropic
   "claude-opus-5-5":           "Opus 5.5",
   "claude-sonnet-5-5":         "Sonnet 5.5",
