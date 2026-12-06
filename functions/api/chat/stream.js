@@ -1,6 +1,7 @@
 // AI proxy: SSE streaming with token usage tracking
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
+import { refundPreDebit, settlementFor } from "../_lib_predebit.js";
 import {
   MODEL_PRICING,
   ANTHROPIC_EFFORT,
@@ -351,6 +352,8 @@ export async function onRequestPost(context) {
   const apiKey = apiKeyMap[provider];
 
   if (!apiKey) {
+    // The pre-debit above reserved budget for a call that will not happen.
+    await refundPreDebit(env.DB, { rowId: preDebitRowId, userId: user.sub, estimatedMicro });
     return new Response(
       JSON.stringify({ error: "API key not configured for provider" }),
       { status: 500, headers: { "Content-Type": "application/json" } }
@@ -376,6 +379,7 @@ export async function onRequestPost(context) {
       upstream = await callGoogle(apiKey, body.model, body.system, body.message, nativeSearch, requestedMaxTokens);
     }
   } catch (e) {
+    await refundPreDebit(env.DB, { rowId: preDebitRowId, userId: user.sub, estimatedMicro });
     return new Response(
       JSON.stringify({ error: "Upstream API call failed" }),
       { status: 502, headers: { "Content-Type": "application/json" } }
@@ -383,6 +387,10 @@ export async function onRequestPost(context) {
   }
 
   if (!upstream.ok) {
+    // Nothing was generated, so the reservation is cancelled. This is the path
+    // a depleted provider balance takes (402): without the refund, every retry
+    // against a dead key ate the user's monthly cap.
+    await refundPreDebit(env.DB, { rowId: preDebitRowId, userId: user.sub, estimatedMicro });
     // Layer 5: Sanitize error - don't leak upstream details
     const status = upstream.status === 429 ? 429 : 502;
     return new Response(
@@ -410,6 +418,9 @@ export async function onRequestPost(context) {
       let cacheReadTokens = 0;
       let nativeSearchCount = 0;
       let buffer = "";
+      // Whether anything actually reached the client. Decides how a stream
+      // that reported no usage settles (see settlementFor).
+      let forwardedBytes = 0;
 
       try {
         while (true) {
@@ -420,7 +431,9 @@ export async function onRequestPost(context) {
           buffer += chunk;
 
           // Forward raw SSE to client
-          await writer.write(encoder.encode(chunk));
+          const encoded = encoder.encode(chunk);
+          await writer.write(encoded);
+          forwardedBytes += encoded.byteLength;
 
           // Extract token usage from SSE events
           const lines = buffer.split("\n");
@@ -500,13 +513,23 @@ export async function onRequestPost(context) {
             }
           }
         }
+      } catch {
+        // A mid-stream failure used to skip the settlement below entirely:
+        // `try` had no `catch`, so the exception propagated past it and the
+        // pre-debit stayed charged at the full estimate. Swallowing it here
+        // keeps the settlement reachable; the client already sees the stream
+        // end, and the usage parsed so far is what gets billed.
       } finally {
         await writer.close();
       }
 
-      // Reconcile pre-debit with actual usage
+      // Settle the pre-debit. Reached on every exit from the pump above.
       const latencyMs = Date.now() - apiCallStart;
-      if (inputTokens > 0 || outputTokens > 0) {
+      const settlement = settlementFor({ inputTokens, outputTokens, forwardedBytes });
+      if (settlement === "refund") {
+        await refundPreDebit(env.DB, { rowId: preDebitRowId, userId, estimatedMicro });
+      }
+      if (settlement === "reconcile") {
         let actualMicro = calcCostMicro(model, inputTokens, outputTokens);
         // Anthropic cache cost: input_tokens excludes cache tokens, so the
         // cache write (1.25x) and read (0.1x) must be billed explicitly or the
