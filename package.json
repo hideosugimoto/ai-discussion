@@ -14,10 +14,10 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "mammoth": "^1.12.0",
     "marked": "^18.0.5",
-    "mermaid": "^11.14.0",
+    "mermaid": "^12.4.1",
     "pdfjs-dist": "^6.4.299",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
@@ -28,7 +28,7 @@
     "husky": "^9.1.7",
     "vite": "^5.0.0",
     "vite-plugin-subresource-integrity": "^0.0.12",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.11"
   },
   "overrides": {
     "@xmldom/xmldom": ">=0.8.15"
