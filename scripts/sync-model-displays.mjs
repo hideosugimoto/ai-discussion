@@ -31,7 +31,15 @@ import {
 
 const ROOT = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const TARGET_FILES = ["public/lp.html", "README.md"];
+export const TARGET_FILES = [
+  "public/lp.html",
+  "README.md",
+  // marketing/*.md も同期対象にする。ここを手書きのままにすると、
+  // ルーティング変更のたびに「表示に旧モデル名が残る」テストが落ちて
+  // 自動更新PRが人手を要求してしまう。
+  "marketing/product-hunt.md",
+  "marketing/zenn.md",
+];
 
 const MARKER_RE = /(<!--M:([\w.:-]+)-->)([\s\S]*?)(<!--\/M-->)/g;
 
