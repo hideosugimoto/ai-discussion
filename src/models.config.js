@@ -32,6 +32,16 @@ export const MODEL_PRICING = {
   // 2026-10-18 (standard tier, short context <=272k input tokens). The long
   // context tier is 2x input / 1.5x output; this app's prompts stay far below
   // 272k, so only the short-context rates are modelled.
+  // GPT-6.2 の2モデルは 2026-12-06 に上記ページで確認。どちらも Flagship models
+  // セクションで、Standard 短コンテキストにプロモ表記はない（プロモ注記がある
+  // のは Ultrafast ティアと Healthcare 構成だけ）。
+  // 6.2 Sol は 6.1 Sol と同額（$2/$10）で世代だけ新しいため best に昇格した。
+  // 6.2 Astra は $8/$40 で、旧 gpt-6-astra の $10/$50 より安いが、このアプリの
+  // パネル1ターンでは Sol の4倍かかるのでルーティングしない。
+  "gpt-6.2-sol":             { input: 2.00, output: 10.00 },
+  "gpt-6.2-astra":           { input: 8.00, output: 40.00 },
+  // gpt-6.1-sol は公式 models ページから消え、価格ページにのみ残っている
+  // (2026-12-06 確認)。実リクエストは通るのでヒストリカルな課金記録のために残す。
   "gpt-6.1-sol":             { input: 2.00, output: 10.00 },
   // GPT-6.1 Terra is exactly half of Sol ($1/$5) and carries no promotional
   // label (re-verified on the pricing page above on 2026-10-29, together with
@@ -75,6 +85,18 @@ export const MODEL_PRICING = {
   // Gemini 4 Argon: its introductory price ends a month earlier than the Flash
   // promos. Priced here so the detector stays quiet and the row is ready, but
   // not routed — it costs 2.67x Flash for this app's workload.
+  // Gemini 4 の3モデルは 2026-12-06 に ai.google.dev(→aistudio.google.com) の
+  // 価格ページで確認。いずれも導入価格・preview 表記なしの定価。出力価格は
+  // thinking トークンを含む。Hydrogen は 2027-01-01 以降の 3.8 Flash と同額
+  // ($1.50/$7.50) だが、今年中は 3.8 Flash のプロモ($0.75/$3.75)の方が安いので
+  // best.gemini は 3.8 Flash のまま。
+  "gemini-4-carbon":         { input: 4.00, output: 20.00 },
+  "gemini-4-neon":           { input: 3.00, output: 15.00 },
+  "gemini-4-hydrogen":       { input: 1.50, output: 7.50  },
+  // Argon は非推奨。公式ページに「2026-12-15 以降 AI Studio で選択不可、API は
+  // gemini-4-carbon に Carbon のレートで自動ルート」と明記 (2026-12-06 確認)。
+  // 導入価格は 2026-11-30 に終了済みで、現行の $4/$20 は Carbon と同額なので
+  // 自動ルート後も課金はズレない。ルーティングしていないので行だけ残す。
   "gemini-4-argon":          { input: 2.00, output: 10.00, until: "2026-11-30T23:59:59Z", after: { input: 4.00, output: 20.00 } },
   "gemini-2.5-pro":          { input: 1.25, output: 10.00 },
   "gemini-2.5-flash":        { input: 0.30, output: 2.50  },
@@ -96,6 +118,8 @@ export const MODEL_LABELS = {
   "claude-sonnet-4-6":         "Sonnet 4.6",
   "claude-haiku-4-5-20251001": "Haiku 4.5",
   // OpenAI
+  "gpt-6.2-sol":               "GPT-6.2 Sol",
+  "gpt-6.2-astra":             "GPT-6.2 Astra",
   "gpt-6.1-sol":               "GPT-6.1 Sol",
   "gpt-6.1-terra":             "GPT-6.1 Terra",
   "gpt-6-sol":                 "GPT-6 Sol",
@@ -109,6 +133,9 @@ export const MODEL_LABELS = {
   "gpt-5.4-mini":              "GPT-5.4 mini",
   // Google
   "gemini-3.8-flash":          "3.8 Flash",
+  "gemini-4-carbon":           "4 Carbon",
+  "gemini-4-neon":             "4 Neon",
+  "gemini-4-hydrogen":         "4 Hydrogen",
   "gemini-4-argon":            "4 Argon",
   "gemini-3.7-flash":          "3.7 Flash",
   "gemini-3.6-flash":          "3.6 Flash",
@@ -132,7 +159,7 @@ const mm = (tag) => ({ tag, label: labelFor(tag) });
 export const MODE_MODELS = {
   best: {
     claude:  mm("claude-opus-5-5"),
-    chatgpt: mm("gpt-6.1-sol"),
+    chatgpt: mm("gpt-6.2-sol"),
     gemini:  mm("gemini-3.8-flash"),
   },
   fast: {

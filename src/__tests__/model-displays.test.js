@@ -12,6 +12,7 @@ import {
   MODEL_LABELS,
   SUMMARY_MODEL,
   VALIDATION_MODELS,
+  labelFor,
 } from "../models.config.js";
 
 // Every model tag actually routed somewhere (best/fast/summary/validation).
@@ -81,7 +82,9 @@ describe("model display sync", () => {
 
   it("applyMarkers rewrites a marked region from config", () => {
     const out = applyMarkers(`x <!--M:best.chatgpt-->STALE<!--/M--> y`);
-    expect(out).toContain("GPT-6.1 Sol");
+    // 期待値は config から導く。ラベルを literal で書くと、モデルを
+    // 載せ替えるたびにこのテストが「正しい変更」で落ちる。
+    expect(out).toContain(labelFor(MODE_MODELS.best.chatgpt.tag));
     expect(out).not.toContain("STALE");
   });
 });

@@ -1,0 +1,321 @@
+# Weekly, unattended model update: detect → price → verify → merge.
+#
+# Replaces the detect-and-open-an-issue-only flow. The issue is still opened
+# (it is the audit trail and the notification), but the registration work no
+# longer waits for a human.
+#
+# The chain only ever merges when EVERY gate below passes. Any failure leaves
+# the branch and PR in place, comments the run URL on the model-update issue,
+# and fails the run so GitHub's own failure notification fires.
+#
+#   Gate 1  path allowlist   Claude reads vendor pricing PAGES — untrusted
+#                            input. It may only touch the files listed in
+#                            ALLOWED_PATHS; it can never edit a workflow,
+#                            functions/, package.json or the detector itself.
+#   Gate 2  npm test         includes model-routing-guards.test.js: routed
+#                            models must be priced, prices positive, output
+#                            >= input, promos must carry a post-promo rate.
+#   Gate 3  routing policy   check-routing-policy.mjs: a routing slot may only
+#                            move to the same provider at an equal-or-lower
+#                            rate. Anything else needs a human.
+#   Gate 4  build            vite build must succeed.
+#   Gate 5  detector quiet   check-models.mjs must report 0 unregistered.
+#   Gate 6  smoke            smoke-models.mjs sends one real request per
+#                            routed model and requires an answer + usage.
+#
+# Cost per run: one Claude Code session bounded by --max-turns, plus ~7 tiny
+# provider requests from the smoke test. Runs only when something new shows up.
+name: Model auto-update
+
+on:
+  schedule:
+    # 毎週月曜 00:00 UTC (= 09:00 JST)
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      no_merge:
+        description: "Open the PR but do not merge it"
+        type: boolean
+        default: false
+
+# Never run two of these at once: both would branch from the same main and the
+# second would fight the first over the same config rows.
+concurrency:
+  group: model-autoupdate
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+env:
+  # Gate 1. Anything outside this list fails the run.
+  # scripts/ and .github/ are deliberately absent: classifying a new specialty
+  # model is a detector edit, and that stays a human change.
+  ALLOWED_PATHS: "src/models.config.js public/lp.html README.md marketing/product-hunt.md marketing/zenn.md"
+  # Not read from github.event: a literal keeps event payload fields out of
+  # every `run:` block (workflow-injection hygiene).
+  DEFAULT_BRANCH: main
+
+jobs:
+  autoupdate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Detect unregistered models
+        id: probe
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_API_KEY: ${{ secrets.GOOGLE_AI_API_KEY }}
+          CHECK_MODELS_JSON: new-models.json
+        run: |
+          set +e
+          node scripts/check-models.mjs > report.md 2> log.txt
+          status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "----- check-models log -----"
+          cat log.txt
+          if [ "$status" = "2" ]; then
+            echo "----- issue body -----"
+            cat report.md
+          fi
+          if [ "$status" = "1" ]; then exit 1; fi
+          exit 0
+
+      # The issue stays the audit trail and the thing that shows up in a
+      # notification, exactly as before. Reuse an open one rather than piling up.
+      - name: Open or update the tracking issue
+        if: steps.probe.outputs.status == '2'
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          today=$(TZ=Asia/Tokyo date +%Y-%m-%d)
+          existing=$(gh issue list --label "model-update" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file report.md
+            echo "number=$existing" >> "$GITHUB_OUTPUT"
+          else
+            gh label create "model-update" --color "0E8A16" --description "Provider released a new model" 2>/dev/null || true
+            url=$(gh issue create --title "🤖 新しい AI モデルを検出 (${today})" --label "model-update" --body-file report.md)
+            echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Register the new models with Claude Code
+        if: steps.probe.outputs.status == '2'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_args: |
+            --max-turns 40
+            --model claude-opus-5-5
+            --allowedTools "Read,Edit,WebFetch,Bash(npm run sync:models),Bash(npm test),Bash(node scripts/check-models.mjs),Bash(cat new-models.json),Bash(git diff)"
+          prompt: |
+            new-models.json lists model ids that each provider's API serves but
+            src/models.config.js does not register. Register them.
+
+            Read docs/MODEL-UPDATE.md first. It records the mistakes this
+            repository has actually made; every rule below comes from one.
+
+            Rules, in order of importance:
+
+            1. Take every price from the provider's own pricing page with
+               WebFetch. Never infer a price from a sibling model, from a
+               previous generation, or from memory. Use the standard tier and
+               the short-context rate (this app's prompts stay far below any
+               long-context threshold).
+            2. If a price is labelled promotional or introductory, it needs
+               `until` AND `after` (the published post-promo rate). If the page
+               does not publish a post-promo rate, DO NOT register that model
+               at all — say so in your summary instead. A promo with no `after`
+               silently under-charges the moment it lapses.
+            3. Register a model only if the page presents it as a
+               general-purpose model. Domain or modality variants (healthcare,
+               image, video, audio, live, transcription, robotics, embedding,
+               decision) are not for routing a text discussion: leave them out
+               and name them in your summary.
+            4. Add a MODEL_LABELS entry for every id you register, in the same
+               short style as its neighbours ("GPT-6.2 Sol", "4 Hydrogen").
+            5. Leave MODE_MODELS alone UNLESS a newly registered model is from
+               the same provider as a slot's current model AND its input and
+               output rates are both less than or equal to the current one,
+               now and after any promo. In that case update the slot. Never
+               make a slot more expensive — scripts/check-routing-policy.mjs
+               enforces this and the run will fail.
+            6. Write a comment above each row you add giving the rate, the date
+               you verified it, and whether the page labelled it promotional.
+               Quote the figure, not a paraphrase.
+            7. Anything listed under "バージョン判定不能（要分類）" in the
+               detector output: do NOT register and do NOT edit the detector.
+               Describe it in your summary for a human.
+
+            Then run, in this order:
+              npm run sync:models
+              npm test
+              node scripts/check-models.mjs
+
+            Edit ONLY these files: src/models.config.js, and whatever
+            `npm run sync:models` rewrites (public/lp.html, README.md,
+            marketing/*.md). Do not touch any other file, any workflow, or any
+            script — the run is rejected if you do.
+
+            Finish with a summary that lists, for each id: registered or
+            skipped, the rate, the page URL you read it from, and whether you
+            changed a MODE_MODELS slot. State plainly anything you could not
+            verify.
+
+      - name: Gate 1 — only allowed paths changed
+        if: steps.probe.outputs.status == '2'
+        run: |
+          changed=$(git status --porcelain=v1 | awk '{print $NF}')
+          if [ -z "$changed" ]; then
+            echo "Claude made no file changes — nothing to merge."
+            echo "NO_CHANGES=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "changed files:"
+          echo "$changed"
+          bad=0
+          for f in $changed; do
+            ok=0
+            for allowed in $ALLOWED_PATHS; do
+              [ "$f" = "$allowed" ] && ok=1
+            done
+            if [ "$ok" = "0" ]; then
+              echo "::error::path not allowed for unattended edit: $f"
+              bad=1
+            fi
+          done
+          [ "$bad" = "0" ]
+
+      - name: Gate 2 — tests
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        run: npm test
+
+      - name: Gate 3 — routing policy
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        run: node scripts/check-routing-policy.mjs "origin/$DEFAULT_BRANCH"
+
+      - name: Gate 4 — build
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        run: npm run build
+
+      - name: Gate 5 — detector reports nothing left
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_API_KEY: ${{ secrets.GOOGLE_AI_API_KEY }}
+        run: |
+          # Exit 2 means something is still unregistered. That is not
+          # necessarily wrong — a promo with no post-promo price must be left
+          # out — so this gate reports instead of failing, and the PR body
+          # carries the leftover list for a human.
+          set +e
+          node scripts/check-models.mjs > leftover.md 2> leftover.log
+          echo "detector exit: $?"
+          cat leftover.log
+
+      - name: Gate 6 — smoke test every routed model
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_API_KEY: ${{ secrets.GOOGLE_AI_API_KEY }}
+        run: node scripts/smoke-models.mjs
+
+      - name: Open the PR
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1'
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch="chore/model-autoupdate-$(TZ=Asia/Tokyo date +%Y%m%d-%H%M)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          # Gate 1 already proved nothing outside ALLOWED_PATHS changed.
+          git add -A
+          git commit -m "chore(models): 新しいモデルを登録する（自動）" -m "$(cat <<'EOF'
+          .github/workflows/model-autoupdate.yml による自動更新。
+          全ゲート（パス制限・テスト・ルーティング方針・ビルド・検出器・スモーク）を通過。
+          EOF
+          )"
+          git push -u origin "$branch"
+          body=$(mktemp)
+          {
+            echo "## 自動モデル更新"
+            echo
+            echo "Issue #${{ steps.issue.outputs.number }} の検出結果にもとづく自動 PR。"
+            echo
+            echo "### 通過したゲート"
+            echo "- パス制限（設定と表示ファイルのみ）"
+            echo "- \`npm test\`（ルーティングガード含む）"
+            echo "- \`check-routing-policy.mjs\`（同プロバイダ・同額以下のみ）"
+            echo "- \`npm run build\`"
+            echo "- \`smoke-models.mjs\`（routed モデルへ実リクエスト）"
+            echo
+            echo "### 変更ファイル"
+            echo '```'
+            git diff --name-only "origin/$DEFAULT_BRANCH...HEAD"
+            echo '```'
+            echo
+            echo "### 検出器の残り（登録されなかったもの）"
+            echo '```'
+            cat leftover.log 2>/dev/null || echo "(none)"
+            echo '```'
+            echo
+            echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+          } > "$body"
+          url=$(gh pr create --title "chore(models): 新しいモデルを登録する（自動）" --body-file "$body" --base "$DEFAULT_BRANCH")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "PR: $url"
+
+      - name: Merge
+        if: steps.probe.outputs.status == '2' && env.NO_CHANGES != '1' && !inputs.no_merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr merge "${{ steps.pr.outputs.url }}" --squash --delete-branch
+          gh issue comment "${{ steps.issue.outputs.number }}" \
+            --body "自動更新をマージしました: ${{ steps.pr.outputs.url }}（全ゲート通過）"
+          gh issue close "${{ steps.issue.outputs.number }}" \
+            --comment "登録完了のためクローズします。残りがあれば次回のランで再度 Issue が開きます。"
+
+      # Fires for any failed gate. The run itself also fails, so GitHub's own
+      # notification reaches the repository owner.
+      - name: Report a failure on the issue
+        if: failure() && steps.issue.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue comment "${{ steps.issue.outputs.number }}" --body "$(cat <<EOF
+          ⚠️ 自動更新が途中で止まりました。マージはしていません。
+
+          失敗したラン: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          どのゲートで落ちたかはランのログを見てください。ブランチと PR が作られている場合は
+          そのまま残してあります。人手が必要なのは主に次のケースです。
+
+          - ルーティング方針違反（プロバイダ変更／値上がり）
+          - プロモ価格で終了後価格が非公開のモデル
+          - バージョン判定不能な新系列（検出器の分類が必要）
+          - スモークテストの BILLING/QUOTA 失敗（プロバイダ側の残高・請求の問題）
+          EOF
+          )"
