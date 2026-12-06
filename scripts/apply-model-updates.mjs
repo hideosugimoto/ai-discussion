@@ -78,12 +78,15 @@ function checkRate(value, field, errors) {
   return true;
 }
 
-// Free text (the verbatim table row, a note) is only ever emitted inside a
-// `//` line comment. Collapse whitespace so it cannot break out onto a new
-// line, and drop the characters that could end a comment or start an escape.
+// EVERY value interpolated into a generated comment goes through this. A
+// `//` comment ends at the first line terminator, and JavaScript counts more
+// than \n as one: U+2028 (LINE SEPARATOR) and U+2029 (PARAGRAPH SEPARATOR)
+// terminate a line too, so a single such character inside a comment turns the
+// rest of that line into code. Cc/Cf also removes bidi overrides, which can
+// make a reviewed diff read differently from what the parser sees.
 function sanitizeComment(text, max = 300) {
   return String(text)
-    .replace(/[\r\n\u2028\u2029]+/g, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
     .replace(/\*\//g, "* /")
     .replace(/[`\\]/g, "")
     .replace(/\s+/g, " ")
@@ -155,8 +158,11 @@ export function validatePayload(payload, detectorIds, current) {
 
     let promo = null;
     if (until !== undefined && until !== null) {
-      if (typeof until !== "string" || !Number.isFinite(Date.parse(until))) {
-        errors.push(`${at}.until: ${JSON.stringify(until)} is not a parseable ISO 8601 instant`);
+      // Strict shape first: Date.parse is lenient enough to accept a string
+      // with trailing junk, and `until` is also printed into a comment.
+      const ISO_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+      if (typeof until !== "string" || !ISO_RE.test(until) || !Number.isFinite(Date.parse(until))) {
+        errors.push(`${at}.until: ${JSON.stringify(until)} is not a strict ISO 8601 instant`);
         continue;
       }
       if (!isPlainObject(after)) {
@@ -184,7 +190,12 @@ export function validatePayload(payload, detectorIds, current) {
         );
         continue;
       }
-      promo = { until, after: { input: Number(after.input), output: Number(after.output) } };
+      // Re-serialised from the parsed date, so nothing of the input string
+      // survives into the file.
+      promo = {
+        until: new Date(until).toISOString(),
+        after: { input: Number(after.input), output: Number(after.output) },
+      };
     } else if (after !== undefined && after !== null) {
       errors.push(`${at}: has \`after\` without \`until\``);
       continue;
@@ -194,17 +205,27 @@ export function validatePayload(payload, detectorIds, current) {
       errors.push(`${at}.sourceUrl: required (the page the rate was read from)`);
       continue;
     }
-    let host;
+    let url;
     try {
-      const u = new URL(sourceUrl);
-      if (u.protocol !== "https:") throw new Error("not https");
-      host = u.host;
+      url = new URL(sourceUrl);
+      if (url.protocol !== "https:") throw new Error("not https");
     } catch {
       errors.push(`${at}.sourceUrl: ${JSON.stringify(sourceUrl)} is not an https URL`);
       continue;
     }
-    if (!ALLOWED_HOSTS.has(host)) {
-      errors.push(`${at}.sourceUrl: host "${host}" is not a provider documentation host`);
+    if (!ALLOWED_HOSTS.has(url.host)) {
+      errors.push(`${at}.sourceUrl: host "${url.host}" is not a provider documentation host`);
+      continue;
+    }
+    // The URL parser tolerates more than it normalises away: it strips tabs and
+    // newlines but keeps U+2028/U+2029, and `u.host` ignores credentials. A URL
+    // that does not round-trip, or carries credentials or a port, is not a docs
+    // page — and this value is printed into a comment.
+    if (url.href !== sourceUrl || url.username || url.password || url.port) {
+      errors.push(
+        `${at}.sourceUrl: ${JSON.stringify(sourceUrl)} is not a plain https docs URL ` +
+          `(does not round-trip, or carries credentials/port)`,
+      );
       continue;
     }
 
@@ -214,7 +235,9 @@ export function validatePayload(payload, detectorIds, current) {
       input: Number(input),
       output: Number(output),
       promo,
-      sourceUrl,
+      // origin + pathname only: a query string or fragment adds nothing to the
+      // evidence and is one more string to escape.
+      sourceUrl: sanitizeComment(url.origin + url.pathname, 200),
       verbatim: sanitizeComment(raw.verbatim ?? ""),
       note: sanitizeComment(raw.note ?? ""),
     });
@@ -258,13 +281,22 @@ function priceLiteral(row) {
   );
 }
 
+// A comment line, with the content sanitised a second time after
+// interpolation. row.id is constrained by ID_RE, sourceUrl/verbatim/note are
+// already sanitised and `today`/`until` are generated here — doing it again
+// costs nothing and means no future edit can quietly widen what reaches a
+// comment.
+function commentLine(content) {
+  return `  // ${sanitizeComment(content, 400)}`;
+}
+
 function renderPricingRows(rows, today) {
   const out = [];
   for (const row of rows) {
-    out.push(`  // ${row.id}: ${today} に ${row.sourceUrl} で確認（自動登録）。`);
-    if (row.verbatim) out.push(`  // 価格表の該当行: ${row.verbatim}`);
-    if (row.note) out.push(`  // ${row.note}`);
-    if (row.promo) out.push(`  // 導入価格。${row.promo.until} 以降は公式記載の定価に切り替わる。`);
+    out.push(commentLine(`${row.id}: ${today} に ${row.sourceUrl} で確認（自動登録）。`));
+    if (row.verbatim) out.push(commentLine(`価格表の該当行: ${row.verbatim}`));
+    if (row.note) out.push(commentLine(row.note));
+    if (row.promo) out.push(commentLine(`導入価格。${row.promo.until} 以降は公式記載の定価に切り替わる。`));
     out.push(`  ${JSON.stringify(row.id)}: ${priceLiteral(row)}`);
   }
   return out;

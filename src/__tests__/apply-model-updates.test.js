@@ -97,7 +97,12 @@ describe("proposal validation", () => {
       register: [valid({ until: "2027-06-30T23:59:59Z", after: { input: 3, output: 15 } })],
     });
     expect(errors).toEqual([]);
-    expect(plan.rows[0].promo).toEqual({ until: "2027-06-30T23:59:59Z", after: { input: 3, output: 15 } });
+    // `until` is re-serialised from the parsed date, so nothing of the input
+    // string survives into the file.
+    expect(plan.rows[0].promo).toEqual({
+      until: "2027-06-30T23:59:59.000Z",
+      after: { input: 3, output: 15 },
+    });
   });
 
   it("refuses an unparseable until", () => {
@@ -135,6 +140,54 @@ describe("proposal validation", () => {
     expect(plan.rows[0].verbatim).not.toMatch(/[\r\n]/);
     expect(plan.rows[0].verbatim).not.toContain("*/");
     expect(plan.rows[0].note).not.toMatch(/[\r\n`\\]/);
+  });
+
+  it("refuses a URL that does not round-trip through the parser", () => {
+    // U+2028 is a JavaScript line terminator, and the URL parser keeps it
+    // (unlike \n and \t, which it strips). sourceUrl is printed into a `//`
+    // comment, so a URL carrying one would end the comment and turn the rest
+    // of the line into code.
+    const sneaky = "https://developers.openai.com/api/docs/pricing\u2028 x";
+    expect(new URL(sneaky).host).toBe("developers.openai.com"); // host check alone passes
+    const { plan, errors } = run({ register: [valid({ sourceUrl: sneaky })] });
+    expect(plan).toBeNull();
+    expect(errors.join(" ")).toMatch(/not a plain https docs URL/);
+  });
+
+  it("refuses a URL carrying credentials or a port", () => {
+    for (const sourceUrl of [
+      "https://user:pw@developers.openai.com/api/docs/pricing",
+      "https://developers.openai.com:8443/api/docs/pricing",
+    ]) {
+      expect(run({ register: [valid({ sourceUrl })] }).plan).toBeNull();
+    }
+  });
+
+  it("stores the URL as origin + path only", () => {
+    const { plan } = run({
+      register: [valid({ sourceUrl: "https://developers.openai.com/api/docs/pricing?x=1#row" })],
+    });
+    expect(plan.rows[0].sourceUrl).toBe("https://developers.openai.com/api/docs/pricing");
+  });
+
+  it("refuses a loosely parseable until and normalises a strict one", () => {
+    // Date.parse accepts strings with trailing junk, and `until` is printed
+    // into a comment as well as written into the literal.
+    for (const until of ["2027-01-01 \u2028 junk", "Jan 1 2027", "2027/01/01", "soon"]) {
+      expect(run({ register: [valid({ until, after: { input: 3, output: 15 } })] }).plan).toBeNull();
+    }
+    const { plan } = run({ register: [valid({ until: "2027-06-30", after: { input: 3, output: 15 } })] });
+    expect(plan.rows[0].promo.until).toBe("2027-06-30T00:00:00.000Z");
+  });
+
+  it("strips every line terminator JavaScript recognises from evidence text", () => {
+    const { plan } = run({
+      register: [valid({ verbatim: "a\u2028b\u2029c\u0085d", note: "e\u200ef\u0000g" })],
+    });
+    // \u2028 and \u2029 end a line in JS; \u0085 and the bidi/NUL controls are
+    // Cc/Cf, which read differently in a diff than in the parser.
+    expect(plan.rows[0].verbatim).not.toMatch(/[\u2028\u2029\u0085]/);
+    expect(plan.rows[0].note).not.toMatch(/[\u200e\u0000]/);
   });
 
   it("refuses a routing change to an unknown slot", () => {
