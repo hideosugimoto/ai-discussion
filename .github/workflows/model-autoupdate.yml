@@ -115,7 +115,7 @@ jobs:
 
       - name: Publish the detector output
         if: steps.probe.outputs.status == '2'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: detector
           path: new-models.json
@@ -134,7 +134,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: detector
 
@@ -211,7 +211,7 @@ jobs:
             and state plainly anything you could not verify on a page.
 
       - name: Publish the proposal
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: proposal
           path: model-updates.json
@@ -247,11 +247,11 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: detector
           path: inbox
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: proposal
           path: inbox
