@@ -2,7 +2,14 @@ import { MODELS, RESEARCH_CONFIG } from "./constants";
 import { buildAttachmentsBlock } from "./lib/fileParser";
 import { formatPlanForModel } from "./research/plan";
 
-const QUALITY_GUIDE = "読みやすさを重視してください。候補・列挙・手順・比較など箇条書きにできる部分は箇条書きで示し、考察・理由・論証は文章で述べます。具体例や根拠を含め、一般論だけでなくあなた独自の視点を加えてください。指定された文字数を目安にしつつ、最低でも200字以上は述べてください。冗長な前置きや同じ主張の繰り返しは避け、新しい論点・反論・譲歩のいずれかを必ず1つ以上含めてください。";
+// The trailing "do not print the character count" sentence is load-bearing.
+// Without it gemini-3.8-flash appends its own tally — "（341字）" — to the
+// visible answer. Measured 2026-12-14 with this exact prompt: 14/14 Gemini
+// turns leaked a count without the sentence, 0/14 with it. Claude Opus 5.5 and
+// GPT-6.2 Sol never leaked either way (0/3 each, before and after), so the
+// sentence is safe to keep in the shared guide. It must stay at the END of
+// QUALITY_GUIDE: that is the position the measurement covered.
+const QUALITY_GUIDE = "読みやすさを重視してください。候補・列挙・手順・比較など箇条書きにできる部分は箇条書きで示し、考察・理由・論証は文章で述べます。具体例や根拠を含め、一般論だけでなくあなた独自の視点を加えてください。指定された文字数を目安にしつつ、最低でも200字以上は述べてください。冗長な前置きや同じ主張の繰り返しは避け、新しい論点・反論・譲歩のいずれかを必ず1つ以上含めてください。文字数や字数のカウントを本文に書かないでください。";
 
 const MAX_CONTEXT_DISCUSSIONS = 3;
 const MAX_CONTEXT_TOPIC_LEN = 80;
