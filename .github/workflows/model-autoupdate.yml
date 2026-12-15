@@ -79,7 +79,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           node scripts/notify-slack.mjs \
-            "モデル自動更新: 通知テスト" \
+            "🔔 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：通知テスト（対応不要）" \
             "これが見えていれば Slack への通知は機能しています。" \
             "ラン: ${RUN_URL}"
 
@@ -166,8 +166,9 @@ jobs:
           echo "an auto-update PR is still open: $waiting"
           gh issue comment "$ISSUE" --body "@${OWNER} 未処理の自動更新 PR が残っているため、今回のランは提案を作らずに終了しました: ${waiting}"
           node scripts/notify-slack.mjs \
-            "モデル自動更新: 未処理の PR が残っています" \
-            "前回の PR が未処理のため、今回は提案を作らずに終了しました。" \
+            "⏳ ${GITHUB_REPOSITORY#*/}｜モデル自動更新：未処理の PR が残っています（要対応）" \
+            "やること: 下の PR をマージするか、閉じてください。" \
+            "前回の PR が未処理のため、今回は提案を作らずに終了しました。放置すると毎週この通知が来ます。" \
             "PR: ${waiting}"
 
       - name: Publish the detector output
@@ -494,8 +495,9 @@ jobs:
           )"
           gh issue comment "$ISSUE" --body "@${OWNER} ルーティング変更のため自動マージを見送りました: ${PR_URL}"
           node scripts/notify-slack.mjs \
-            "モデル自動更新: ルーティング変更の確認待ち" \
-            "全ゲート通過。価格は検証済みですが、品質は未確認です。" \
+            "🟡 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：あなたの判断待ち（要対応）" \
+            "やること: PR を見て、マージするか閉じてください。自動マージはしません。" \
+            "回答するモデルが変わる提案です。全ゲート通過・単価は上がりませんが、品質は未確認です。" \
             "PR: ${PR_URL}" \
             "ラン: ${RUN_URL}"
 
@@ -537,6 +539,7 @@ jobs:
           EOF
           )"
           node scripts/notify-slack.mjs \
-            "モデル自動更新が失敗しました" \
-            "マージはしていません。Issue #${ISSUE} に詳細があります。" \
+            "🔴 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：失敗（要対応）" \
+            "やること: Issue #${ISSUE} を見てください。" \
+            "ゲートのどれかが落ちたため、マージしていません。本番は変わっていません。" \
             "ラン: ${RUN_URL}"
