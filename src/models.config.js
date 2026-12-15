@@ -17,6 +17,10 @@ export const MODEL_PRICING = {
   // scripts/apply-model-updates.mjs が、検証済みの数値だけを次の行の直下に
   // 挿入する。手書きの行はこのアンカーより下のどこにでも置ける（既存行は動かない）。
   // [auto:pricing] 自動登録された行はこの下に入る。
+  // gpt-6.3-astra: 2026-12-15 に https://developers.openai.com/api/docs/pricing で確認（自動登録）。
+  // 価格表の該当行: | gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
+  // Flagship models section (#text-tokens), Standard tier tab, short context (<=272K input tokens) input/output columns. No promotional or introductory note applies to this model (the page's promo note covers Ultrafast pricing for GPT-6.2 Astra and Sol only).
+  "gpt-6.3-astra": { input: 8.00, output: 40.00 },
   // Anthropic — verified against platform.claude.com/docs/en/about-claude/pricing
   // on 2026-10-18. Cache reads are NOT a flat 0.1x any more: Opus 5.5 and
   // Sonnet 5.5 read at 0.05x, which anthropicCacheReadMultiplier() carries.
@@ -113,6 +117,7 @@ export const MODEL_PRICING = {
 // every surface follows — no hunting for hardcoded strings.
 export const MODEL_LABELS = {
   // [auto:labels] 自動登録された行はこの下に入る。
+  "gpt-6.3-astra": "GPT-6.3 Astra",
   // Anthropic
   "claude-opus-5-5":           "Opus 5.5",
   "claude-sonnet-5-5":         "Sonnet 5.5",
