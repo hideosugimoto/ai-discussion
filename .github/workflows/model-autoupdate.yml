@@ -69,8 +69,8 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Send a test message
@@ -97,8 +97,8 @@ jobs:
       issue: ${{ steps.issue.outputs.number }}
       held: ${{ steps.held.outputs.held }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -191,7 +191,7 @@ jobs:
       # If the action ever errors on auth, this is the line to check first.
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: detector
@@ -301,10 +301,10 @@ jobs:
     steps:
       # Fresh checkout: nothing the agent's workspace held reaches this job
       # except the two JSON artifacts below.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -562,8 +562,8 @@ jobs:
     # actions/checkout works under an empty permission set on this repository.
     permissions: {}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Say which job failed
