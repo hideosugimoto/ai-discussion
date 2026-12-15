@@ -1,0 +1,35 @@
+# TEMPORARY. Delete after one run.
+#
+# Proves the one unverified link in model-autoupdate.yml's Merge step: whether
+# the automatic GITHUB_TOKEN, given `actions: write`, is accepted for
+# `gh workflow run`. That step cannot be exercised otherwise — it only runs when
+# the detector finds a new model, and it currently finds none.
+#
+# The command and the permission below are copied from that step verbatim.
+name: zz TEMP verify token dispatch
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  DEFAULT_BRANCH: main
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The exact grant model-autoupdate.yml's apply job carries.
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dispatch ci.yml the way the Merge step does
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "token: automatic GITHUB_TOKEN, permissions.actions = write"
+          gh workflow run ci.yml --ref "$DEFAULT_BRANCH"
+          echo "dispatch accepted"
