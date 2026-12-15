@@ -247,28 +247,35 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # Downloaded OUTSIDE the checkout, on purpose. A file written inside it
+      # shows up as an untracked path, and two steps read the working tree as
+      # if it held only the config edit: Gate 2 (`git status --porcelain`) and
+      # the commit. The 2026-12-14 run failed exactly there — Gate 2 rejected
+      # "inbox/" and the detected model never got registered.
       - uses: actions/download-artifact@v7
         with:
           name: detector
-          path: inbox
+          path: ${{ runner.temp }}/inbox
       - uses: actions/download-artifact@v7
         with:
           name: proposal
-          path: inbox
+          path: ${{ runner.temp }}/inbox
         continue-on-error: true
 
       - name: Gate 1 — validate and apply the proposal
         id: apply
         run: |
-          if [ ! -f inbox/model-updates.json ]; then
+          if [ ! -f "$RUNNER_TEMP/inbox/model-updates.json" ]; then
             echo "no proposal artifact — nothing to apply"
             echo "changed=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "--- proposal ---"
-          cat inbox/model-updates.json
+          cat "$RUNNER_TEMP/inbox/model-updates.json"
           echo "--- applying ---"
-          node scripts/apply-model-updates.mjs inbox/model-updates.json inbox/new-models.json
+          node scripts/apply-model-updates.mjs \
+            "$RUNNER_TEMP/inbox/model-updates.json" \
+            "$RUNNER_TEMP/inbox/new-models.json"
           npm run sync:models
           if [ -z "$(git status --porcelain)" ]; then
             echo "proposal applied to nothing — no file changed"
@@ -318,9 +325,9 @@ jobs:
           # Exit 2 here is not a failure: a promo with no published post-promo
           # price must be left unregistered. The list goes in the PR body.
           set +e
-          node scripts/check-models.mjs > /dev/null 2> leftover.log
+          node scripts/check-models.mjs > /dev/null 2> "$RUNNER_TEMP/leftover.log"
           echo "detector exit: $?"
-          cat leftover.log
+          cat "$RUNNER_TEMP/leftover.log"
 
       - name: Gate 6 — smoke test every routed model
         if: steps.apply.outputs.changed == '1'
@@ -340,8 +347,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          # Gate 2 proved nothing outside ALLOWED_PATHS changed.
-          git add -A
+          # Gate 2 proved nothing outside ALLOWED_PATHS changed, but steps run
+          # after it, so stage the allowlist by name instead of trusting the
+          # tree. `git add -A` here would commit anything a later step wrote.
+          git add -- $ALLOWED_PATHS
           git commit -m "chore(models): 新しいモデルを登録する（自動）" -m "$(cat <<'EOF'
           .github/workflows/model-autoupdate.yml による自動更新。
           提案はスキーマ検証を通り、設定の書き込みは apply-model-updates.mjs が行った。
@@ -357,7 +366,9 @@ jobs:
             echo
             echo "### 適用ログ"
             echo '```'
-            node scripts/apply-model-updates.mjs inbox/model-updates.json inbox/new-models.json --check 2>&1 || true
+            node scripts/apply-model-updates.mjs \
+              "$RUNNER_TEMP/inbox/model-updates.json" \
+              "$RUNNER_TEMP/inbox/new-models.json" --check 2>&1 || true
             echo '```'
             echo
             echo "### 通過したゲート"
@@ -375,7 +386,7 @@ jobs:
             echo
             echo "### 検出器の残り（登録されなかったもの）"
             echo '```'
-            cat leftover.log 2>/dev/null || echo "(none)"
+            cat "$RUNNER_TEMP/leftover.log" 2>/dev/null || echo "(none)"
             echo '```'
             echo
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
