@@ -331,3 +331,52 @@ describe("buildPrompt", () => {
     });
   });
 });
+
+// gemini-3.8-flash appends its own character tally — "（341字）" — to the
+// visible answer unless the prompt forbids it. Measured 2026-12-14 against the
+// live API with this exact prompt: 14/14 Gemini turns leaked a count without
+// the sentence, 0/14 with it; Claude Opus 5.5 and GPT-6.2 Sol leaked in
+// neither condition. These tests pin the sentence into every panel mode so a
+// future prompt edit cannot silently drop it and put the tally back in front
+// of users.
+describe("character-count suppression", () => {
+  const NO_COUNT = "文字数や字数のカウントを本文に書かないでください。";
+  // Every mode whose instruction is built from QUALITY_GUIDE. "research" is
+  // deliberately absent: it is a work order with no character budget (see the
+  // 調査モード comment in prompt.js), so the guide does not apply to it.
+  const PANEL_MODES = [
+    "standard", "debate", "brainstorm",
+    "factcheck", "consensus", "decision", "conclusion",
+  ];
+
+  for (const mode of PANEL_MODES) {
+    for (const round of [1, 2]) {
+      it(`${mode} round ${round} forbids printing a character count`, () => {
+        const history = round === 1 ? [] : [{ messages: [
+          { modelId: "claude", text: "a" },
+          { modelId: "chatgpt", text: "b" },
+          { modelId: "gemini", text: "c" },
+        ]}];
+        const { sys } = buildPrompt("gemini", "議題", "", history, round, "", mode);
+        expect(sys).toContain(NO_COUNT);
+      });
+    }
+  }
+
+  it("keeps the sentence last, where it was measured", () => {
+    const { sys } = buildPrompt("gemini", "議題", "", [], 1, "", "standard");
+    expect(sys.endsWith(NO_COUNT)).toBe(true);
+  });
+
+  it("states it once, not once per mode fragment", () => {
+    const { sys } = buildPrompt("gemini", "議題", "", [], 1, "", "standard");
+    expect(sys.split(NO_COUNT).length - 1).toBe(1);
+  });
+
+  it("leaves research mode out of it", () => {
+    // Not an oversight: research rounds carry no character budget at all, so
+    // there is no tally to suppress. Pinned so the exclusion stays deliberate.
+    const { sys } = buildPrompt("gemini", "議題", "", [], 1, "", "research");
+    expect(sys).not.toContain(NO_COUNT);
+  });
+});
