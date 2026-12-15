@@ -43,6 +43,10 @@ on:
         description: "Open the PR but do not merge it"
         type: boolean
         default: false
+      notify_test:
+        description: "Only send a Slack test message, then stop"
+        type: boolean
+        default: false
 
 # Two runs would branch from the same main and fight over the same rows.
 concurrency:
@@ -57,15 +61,41 @@ env:
   DEFAULT_BRANCH: main
 
 jobs:
+  # Proves the Slack wiring without waiting for a provider to ship a model.
+  # Nothing else runs on this input.
+  notify-test:
+    if: ${{ inputs.notify_test }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Send a test message
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-slack.mjs \
+            "🔔 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：通知テスト（対応不要）" \
+            "これが見えていれば Slack への通知は機能しています。" \
+            "ラン: ${RUN_URL}"
+
   detect:
+    if: ${{ !inputs.notify_test }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       issues: write
+      # Only to see whether an earlier auto-update PR is still waiting.
+      pull-requests: read
     outputs:
       status: ${{ steps.probe.outputs.status }}
       issue: ${{ steps.issue.outputs.number }}
+      held: ${{ steps.held.outputs.held }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -113,8 +143,36 @@ jobs:
             echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish the detector output
+      # Holding a routing change leaves main without the registration, so the
+      # detector finds the same model again next week. Without this the run
+      # would pay for another proposal and open a second PR for it. Stopping
+      # here still nags, which is the point.
+      - name: Stop if an auto-update PR is already waiting
         if: steps.probe.outputs.status == '2'
+        id: held
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          OWNER: ${{ github.repository_owner }}
+          ISSUE: ${{ steps.issue.outputs.number }}
+        run: |
+          waiting=$(gh pr list --state open --json url,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("chore/model-autoupdate-"))] | .[0].url // empty')
+          if [ -z "$waiting" ]; then
+            echo "held=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "held=1" >> "$GITHUB_OUTPUT"
+          echo "an auto-update PR is still open: $waiting"
+          gh issue comment "$ISSUE" --body "@${OWNER} 未処理の自動更新 PR が残っているため、今回のランは提案を作らずに終了しました: ${waiting}"
+          node scripts/notify-slack.mjs \
+            "⏳ ${GITHUB_REPOSITORY#*/}｜モデル自動更新：未処理の PR が残っています（要対応）" \
+            "やること: 下の PR をマージするか、閉じてください。" \
+            "前回の PR が未処理のため、今回は提案を作らずに終了しました。放置すると毎週この通知が来ます。" \
+            "PR: ${waiting}"
+
+      - name: Publish the detector output
+        if: steps.probe.outputs.status == '2' && steps.held.outputs.held != '1'
         uses: actions/upload-artifact@v6
         with:
           name: detector
@@ -123,7 +181,7 @@ jobs:
 
   propose:
     needs: detect
-    if: needs.detect.outputs.status == '2'
+    if: needs.detect.outputs.status == '2' && needs.detect.outputs.held != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Read-only on purpose. The agent runs here and nowhere else.
@@ -222,7 +280,7 @@ jobs:
 
   apply:
     needs: [detect, propose]
-    if: needs.detect.outputs.status == '2'
+    if: needs.detect.outputs.status == '2' && needs.detect.outputs.held != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -237,6 +295,9 @@ jobs:
       # a detector edit, and that stays a human change.
       ALLOWED_PATHS: "src/models.config.js public/lp.html README.md marketing/product-hunt.md marketing/zenn.md"
       ISSUE: ${{ needs.detect.outputs.issue }}
+      # For the @mention and the assignee. The owner does not watch this
+      # repository, so a bot-opened PR notifies nobody by default.
+      OWNER: ${{ github.repository_owner }}
     steps:
       # Fresh checkout: nothing the agent's workspace held reaches this job
       # except the two JSON artifacts below.
@@ -284,6 +345,16 @@ jobs:
             echo "changed=0" >> "$GITHUB_OUTPUT"
           else
             echo "changed=1" >> "$GITHUB_OUTPUT"
+          fi
+          # Registering a price is reversible bookkeeping and merges itself.
+          # Changing which model answers users is not, so it waits for a human
+          # even when every gate passes — see the Merge step's condition.
+          if node -e 'const p=require(process.argv[1]);process.exit((p.route||[]).length?0:1)' \
+               "$RUNNER_TEMP/inbox/model-updates.json"; then
+            echo "routed=1" >> "$GITHUB_OUTPUT"
+            echo "proposal moves a routing slot — this run will not merge"
+          else
+            echo "routed=0" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Gate 2 — only allowed paths changed
@@ -393,12 +464,45 @@ jobs:
             echo
             echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
           } > "$body"
-          url=$(gh pr create --title "chore(models): 新しいモデルを登録する（自動）" --body-file "$body" --base "$DEFAULT_BRANCH")
+          url=$(gh pr create --title "chore(models): 新しいモデルを登録する（自動）" --body-file "$body" --base "$DEFAULT_BRANCH" --assignee "$OWNER")
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "PR: $url"
 
+      # A routing change passed every gate and is still not merged: the gates
+      # price it, they do not judge it. Gate 6 only checks that the model
+      # answers at all, so a cheaper, weaker model from the same provider would
+      # otherwise reach users unreviewed.
+      - name: Hold a routing change for review
+        if: steps.apply.outputs.changed == '1' && steps.apply.outputs.routed == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr edit "$PR_URL" --add-reviewer "$OWNER" || \
+            echo "::warning::could not request a review from $OWNER"
+          gh pr comment "$PR_URL" --body "$(cat <<EOF
+          @${OWNER} **これはルーティング変更を含むのでマージしていません。**
+
+          全ゲート（パス制限・テスト・ルーティング方針・ビルド・スモーク）は通過しています。
+          ゲートが見ているのは**価格だけ**で、品質は誰も確認していません。Gate 6 のスモークは
+          応答が返るかしか見ません。どのモデルが回答するかを変える判断なので、あなたの確認待ちです。
+
+          問題なければこの PR をマージしてください。やめる場合はクローズすれば、
+          次回のランで Issue が再び開きます。
+          EOF
+          )"
+          gh issue comment "$ISSUE" --body "@${OWNER} ルーティング変更のため自動マージを見送りました: ${PR_URL}"
+          node scripts/notify-slack.mjs \
+            "🟡 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：あなたの判断待ち（要対応）" \
+            "やること: PR を見て、マージするか閉じてください。自動マージはしません。" \
+            "回答するモデルが変わる提案です。全ゲート通過・単価は上がりませんが、品質は未確認です。" \
+            "PR: ${PR_URL}" \
+            "ラン: ${RUN_URL}"
+
       - name: Merge
-        if: steps.apply.outputs.changed == '1' && !inputs.no_merge
+        if: steps.apply.outputs.changed == '1' && steps.apply.outputs.routed != '1' && !inputs.no_merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ steps.pr.outputs.url }}
@@ -418,6 +522,7 @@ jobs:
         if: failure() && env.ISSUE != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh issue comment "$ISSUE" --body "$(cat <<EOF
@@ -433,3 +538,8 @@ jobs:
           - スモークテストの BILLING/QUOTA 失敗（プロバイダ側の残高・請求の問題）
           EOF
           )"
+          node scripts/notify-slack.mjs \
+            "🔴 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：失敗（要対応）" \
+            "やること: Issue #${ISSUE} を見てください。" \
+            "ゲートのどれかが落ちたため、マージしていません。本番は変わっていません。" \
+            "ラン: ${RUN_URL}"
