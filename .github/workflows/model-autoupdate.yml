@@ -97,6 +97,12 @@ jobs:
       issue: ${{ steps.issue.outputs.number }}
       held: ${{ steps.held.outputs.held }}
     steps:
+      # TEMPORARY: proves notify-failure fires for a failure in `detect`, which
+      # was the silent case. Fails before any provider call, so it costs
+      # nothing. Removed in the next commit.
+      - name: TEMP fail the detect job
+        run: exit 1
+
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
