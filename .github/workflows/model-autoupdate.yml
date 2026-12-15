@@ -229,6 +229,8 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # Only to ask CI to run on main after the merge (see the Merge step).
+      actions: write
     env:
       # Gate 2. Anything outside this list fails the run. scripts/ and
       # .github/ are deliberately absent: classifying a new specialty model is
@@ -402,7 +404,12 @@ jobs:
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
           gh pr merge "$PR_URL" --squash --delete-branch
-          gh issue comment "$ISSUE" --body "自動更新をマージしました: ${PR_URL}（全ゲート通過）"
+          # The merge is a GITHUB_TOKEN push, which starts no workflow, so the
+          # commit now on main would carry no CI run. Ask for one explicitly.
+          # Gates 3 and 5 already ran npm test and npm run build on this exact
+          # tree; this is the run that records it against main.
+          gh workflow run ci.yml --ref "$DEFAULT_BRANCH"
+          gh issue comment "$ISSUE" --body "自動更新をマージしました: ${PR_URL}（全ゲート通過）。main の CI を dispatch しました。"
           gh issue close "$ISSUE" --comment "登録完了のためクローズします。残りがあれば次回のランで再度 Issue が開きます。"
 
       # Fires for any failed gate. The run itself also fails, so GitHub's own

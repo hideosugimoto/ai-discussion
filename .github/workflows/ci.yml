@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Asked for by model-autoupdate.yml after an unattended merge. A push made
+  # with GITHUB_TOKEN starts no workflow, so without this the merged commit
+  # would carry no CI run at all. workflow_dispatch is the documented
+  # exception: it always creates a run, whatever token raised it.
+  workflow_dispatch:
 
 jobs:
   test:
