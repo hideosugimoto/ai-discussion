@@ -515,14 +515,24 @@ jobs:
           gh workflow run ci.yml --ref "$DEFAULT_BRANCH"
           gh issue comment "$ISSUE" --body "自動更新をマージしました: ${PR_URL}（全ゲート通過）。main の CI を dispatch しました。"
           gh issue close "$ISSUE" --comment "登録完了のためクローズします。残りがあれば次回のランで再度 Issue が開きます。"
+          # Say so even though nothing is required. Production just changed
+          # without anyone asking, and the owner should not have to read GitHub
+          # to find that out.
+          registered=$(node -e 'const p=require(process.argv[1]);console.log((p.register||[]).map(r=>`${r.label||r.id} ($${Number(r.input).toFixed(2)}/$${Number(r.output).toFixed(2)})`).join(", ")||"(なし)")' \
+            "$RUNNER_TEMP/inbox/model-updates.json")
+          node scripts/notify-slack.mjs \
+            "✅ ${GITHUB_REPOSITORY#*/}｜モデル自動更新：適用しました（対応不要）" \
+            "登録: ${registered}" \
+            "価格表への登録のみで、回答するモデルは変わっていません。" \
+            "PR: ${PR_URL}"
 
-      # Fires for any failed gate. The run itself also fails, so GitHub's own
-      # notification reaches the repository owner.
+      # Fires for any failed gate. Slack is NOT sent from here: a failure in
+      # detect or propose would never reach this step. The notify-failure job
+      # at the end of this file owns the Slack side for every job.
       - name: Report a failure on the issue
         if: failure() && env.ISSUE != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh issue comment "$ISSUE" --body "$(cat <<EOF
@@ -538,8 +548,53 @@ jobs:
           - スモークテストの BILLING/QUOTA 失敗（プロバイダ側の残高・請求の問題）
           EOF
           )"
+
+  # Every failure has to reach a human, including the ones that happen before
+  # `apply` exists. `always()` so a skipped or failed dependency still lets this
+  # run; `contains(needs.*.result, 'failure')` so it stays quiet otherwise —
+  # including on a notify_test run, where every job is skipped.
+  notify-failure:
+    needs: [detect, propose, apply]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No token is needed: this job only posts to Slack. notify-test proved
+    # actions/checkout works under an empty permission set on this repository.
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Say which job failed
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DETECT_RESULT: ${{ needs.detect.result }}
+          PROPOSE_RESULT: ${{ needs.propose.result }}
+          APPLY_RESULT: ${{ needs.apply.result }}
+          ISSUE: ${{ needs.detect.outputs.issue }}
+          ISSUE_BASE: ${{ github.server_url }}/${{ github.repository }}/issues
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          failed=""
+          if [ "$DETECT_RESULT" = "failure" ]; then
+            failed="検出（プロバイダのモデル一覧）"
+          fi
+          if [ "$PROPOSE_RESULT" = "failure" ]; then
+            failed="${failed:+${failed}, }提案（エージェント）"
+          fi
+          if [ "$APPLY_RESULT" = "failure" ]; then
+            failed="${failed:+${failed}, }適用・検証（ゲート）"
+          fi
+          # notify-slack drops empty lines, so an absent issue leaves no gap.
+          issue_line=""
+          if [ -n "$ISSUE" ]; then
+            issue_line="Issue: ${ISSUE_BASE}/${ISSUE}"
+          fi
           node scripts/notify-slack.mjs \
             "🔴 ${GITHUB_REPOSITORY#*/}｜モデル自動更新：失敗（要対応）" \
-            "やること: Issue #${ISSUE} を見てください。" \
-            "ゲートのどれかが落ちたため、マージしていません。本番は変わっていません。" \
+            "やること: 下のランを開いて、落ちた場所を確認してください。" \
+            "失敗したジョブ: ${failed}" \
+            "マージはしていません。本番は変わっていません。" \
+            "$issue_line" \
             "ラン: ${RUN_URL}"
