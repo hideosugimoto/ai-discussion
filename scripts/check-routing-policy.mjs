@@ -7,10 +7,27 @@
 // is reversible bookkeeping; changing which model actually answers users is
 // not — it moves both the product's quality and its bill. So automation is
 // allowed exactly one routing move: swap a slot to a model of the same
-// provider whose input AND output rates are both <= the current one (today's
-// rates and post-promo rates alike). Everything else — a different provider,
-// any price increase, a slot added or removed — exits non-zero, and the
-// workflow leaves the PR for a human instead of merging it.
+// provider that cannot cost more per token — today's rate, the worst case
+// including any post-promo rate, and (Anthropic only) the cache-read
+// multiplier. Everything else — a different provider, any price increase, a
+// slot added or removed — exits non-zero, and the workflow leaves the PR for a
+// human instead of merging it.
+//
+// Two gaps found by running this gate against fabricated swaps on 2026-12-15,
+// both of which it used to pass as "no price increase":
+//
+//   1. Only the worst case was compared, so while the current model sat on a
+//      promo, a swap could raise TODAY's bill and still pass. Measured:
+//      best.gemini 3.8 Flash (today $0.75/$3.75, post-promo $1.50/$7.50) to a
+//      $1.00/$5.00 model was allowed, a 33% rise on every input token until
+//      the promo expires. Both points are compared now.
+//   2. Anthropic bills cache reads at a PER-MODEL multiple of the input rate
+//      (0.05x for Opus 5.5 and Sonnet 5.5, 0.1x by default), and
+//      apply-model-updates.mjs writes MODEL_PRICING and MODEL_LABELS only —
+//      never ANTHROPIC_CACHE_READ_MULTIPLIERS. So an auto-registered model
+//      falls back to 0.1x, and a swap at an identical input/output rate could
+//      double the cache-read bill. This app caches every panel prompt, so that
+//      is a real line on the invoice, not a rounding error.
 //
 // Usage: node scripts/check-routing-policy.mjs <base-git-ref>
 //   e.g. node scripts/check-routing-policy.mjs origin/main
@@ -22,7 +39,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const CONFIG_PATH = "src/models.config.js";
 
@@ -39,22 +57,33 @@ async function loadAt(ref) {
   return import(file);
 }
 
-// Every rate a model is ever billed at in this table: the current one plus the
-// post-promo one. Comparing the worst case of both sides stops "cheaper today,
-// dearer in January" from passing as a cost-neutral swap.
-function rates(pricing, tag) {
-  const entry = pricing[tag];
-  if (!entry) return null;
-  const out = [{ input: entry.input, output: entry.output }];
-  if (entry.after) out.push({ input: entry.after.input, output: entry.after.output });
-  return out;
-}
-
 function worst(rateList) {
   return {
     input: Math.max(...rateList.map((r) => r.input)),
     output: Math.max(...rateList.map((r) => r.output)),
   };
+}
+
+// The two rate points a swap has to clear: what the model costs right now, and
+// the dearest it is ever billed at in this table. `now` comes from the config's
+// own pricingFor() so an expired promo is read the same way the app reads it —
+// MODEL_PRICING.input is the promo rate, not necessarily today's.
+function ratePoints(mod, tag) {
+  const entry = mod.MODEL_PRICING[tag];
+  if (!entry) return null;
+  const now = mod.pricingFor(tag);
+  if (!now) return null;
+  const points = [{ input: entry.input, output: entry.output }];
+  if (entry.after) points.push({ input: entry.after.input, output: entry.after.output });
+  return { now: { input: now.input, output: now.output }, worst: worst(points) };
+}
+
+// Anthropic only. Returns null for the other providers, which fold cached
+// tokens into the input count instead of billing them separately.
+function cacheReadMultiplier(mod, tag) {
+  if (mod.detectProvider(tag) !== "anthropic") return null;
+  if (typeof mod.anthropicCacheReadMultiplier !== "function") return null;
+  return mod.anthropicCacheReadMultiplier(tag);
 }
 
 function slots(modeModels) {
@@ -67,23 +96,13 @@ function slots(modeModels) {
   return out;
 }
 
-async function main() {
-  const baseRef = process.argv[2];
-  if (!baseRef) {
-    console.error("usage: node scripts/check-routing-policy.mjs <base-git-ref>");
-    return 2;
-  }
+const money = (r) => `$${r.input}/$${r.output}`;
 
-  let base;
-  let head;
-  try {
-    base = await loadAt(baseRef);
-    head = await import(`../${CONFIG_PATH}`);
-  } catch (e) {
-    console.error(`[routing-policy] could not load configs: ${e.message}`);
-    return 2;
-  }
-
+// Pure decision: takes two config modules (or anything with the same exports)
+// and returns the lines to print. Exported so the policy can be tested without
+// a git checkout — this is the only thing standing between an agent's proposal
+// and the model that answers paying users.
+export function evaluateRouting(base, head) {
   const beforeSlots = slots(base.MODE_MODELS);
   const afterSlots = slots(head.MODE_MODELS);
 
@@ -108,26 +127,47 @@ async function main() {
       continue;
     }
 
-    const beforeRates = rates(base.MODEL_PRICING, beforeTag);
-    const afterRates = rates(head.MODEL_PRICING, afterTag);
-    if (!beforeRates || !afterRates) {
+    const b = ratePoints(base, beforeTag);
+    const a = ratePoints(head, afterTag);
+    if (!b || !a) {
       violations.push(
         `${slot}: ${beforeTag} → ${afterTag} — ` +
-          `${!afterRates ? `"${afterTag}" has no MODEL_PRICING entry` : `"${beforeTag}" had no MODEL_PRICING entry`}`,
+          `${!a ? `"${afterTag}" has no MODEL_PRICING entry` : `"${beforeTag}" had no MODEL_PRICING entry`}`,
       );
       continue;
     }
 
-    const b = worst(beforeRates);
-    const a = worst(afterRates);
-    if (a.input > b.input || a.output > b.output) {
+    // Both points must hold. Comparing only the worst case lets a swap raise
+    // today's bill while the current model is on a promo; comparing only today
+    // lets "cheaper now, dearer in January" through.
+    const dearer = [];
+    if (a.now.input > b.now.input || a.now.output > b.now.output) {
+      dearer.push(`today ${money(b.now)} → ${money(a.now)}`);
+    }
+    if (a.worst.input > b.worst.input || a.worst.output > b.worst.output) {
+      dearer.push(`post-promo worst case ${money(b.worst)} → ${money(a.worst)}`);
+    }
+    if (dearer.length) {
+      violations.push(`${slot}: ${beforeTag} → ${afterTag} — costs more per token (${dearer.join("; ")})`);
+      continue;
+    }
+
+    const bCache = cacheReadMultiplier(base, beforeTag);
+    const aCache = cacheReadMultiplier(head, afterTag);
+    if (bCache !== null && aCache !== null && aCache > bCache) {
       violations.push(
-        `${slot}: ${beforeTag} ($${b.input}/$${b.output}) → ${afterTag} ($${a.input}/$${a.output}) — ` +
-          `costs more per token (worst case incl. post-promo rates)`,
+        `${slot}: ${beforeTag} → ${afterTag} — cache reads cost more ` +
+          `(${bCache}x → ${aCache}x of the input rate). Auto-registration never writes ` +
+          `ANTHROPIC_CACHE_READ_MULTIPLIERS, so a new model falls back to the default`,
       );
       continue;
     }
-    allowed.push(`${slot}: ${beforeTag} ($${b.input}/$${b.output}) → ${afterTag} ($${a.input}/$${a.output})`);
+
+    const cacheNote = bCache !== null && aCache !== null && aCache < bCache ? `, cache read ${bCache}x → ${aCache}x` : "";
+    allowed.push(
+      `${slot}: ${beforeTag} → ${afterTag} ` +
+        `(today ${money(b.now)} → ${money(a.now)}, worst ${money(b.worst)} → ${money(a.worst)}${cacheNote})`,
+    );
   }
 
   for (const [slot, beforeTag] of beforeSlots) {
@@ -135,6 +175,30 @@ async function main() {
       violations.push(`${slot}: slot removed (was "${beforeTag}") — a human decides to drop a panel`);
     }
   }
+
+  return { allowed, violations };
+}
+
+async function main() {
+  const baseRef = process.argv[2];
+  if (!baseRef) {
+    console.error("usage: node scripts/check-routing-policy.mjs <base-git-ref>");
+    return 2;
+  }
+
+  let base;
+  let head;
+  try {
+    base = await loadAt(baseRef);
+    // Literal, not `../${CONFIG_PATH}`: a template literal here makes the
+    // bundler warn on every test run that imports this module.
+    head = await import("../src/models.config.js");
+  } catch (e) {
+    console.error(`[routing-policy] could not load configs: ${e.message}`);
+    return 2;
+  }
+
+  const { allowed, violations } = evaluateRouting(base, head);
 
   if (allowed.length) {
     console.log(`[routing-policy] within policy (same provider, no price increase):`);
@@ -151,9 +215,15 @@ async function main() {
   return 0;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((e) => {
-    console.error("[routing-policy] unexpected error:", e);
-    process.exit(2);
-  });
+// Only run when invoked as a script: the tests import evaluateRouting.
+const invokedDirectly =
+  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (invokedDirectly) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((e) => {
+      console.error("[routing-policy] unexpected error:", e);
+      process.exit(2);
+    });
+}
