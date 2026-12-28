@@ -17,6 +17,14 @@ export const MODEL_PRICING = {
   // scripts/apply-model-updates.mjs が、検証済みの数値だけを次の行の直下に
   // 挿入する。手書きの行はこのアンカーより下のどこにでも置ける（既存行は動かない）。
   // [auto:pricing] 自動登録された行はこの下に入る。
+  // claude-opus-5-6: 2026-12-28 に https://platform.claude.com/docs/en/about-claude/pricing で確認（自動登録）。
+  // 価格表の該当行: | Claude Opus 5.6 | $4 / MTok | $5 / MTok | $8 / MTok | $0.20 / MTok<sup>2</sup> | $20 / MTok |
+  // Model pricing section, main table (Base input tokens / Output tokens columns). No promotional or introductory note applies (the only intro-price footnote, 3, covers Claude Sonnet 5). Footnote 2: cache hits on Opus 5.6 are 0.05x base input. Full 1M context at standard pricing (Long context pricing se
+  "claude-opus-5-6": { input: 4.00, output: 20.00 },
+  // claude-sonnet-5-6: 2026-12-28 に https://platform.claude.com/docs/en/about-claude/pricing で確認（自動登録）。
+  // 価格表の該当行: | Claude Sonnet 5.6 | $2 / MTok | $2.50 / MTok | $4 / MTok | $0.10 / MTok<sup>2</sup> | $10 / MTok |
+  // Model pricing section, main table (Base input tokens / Output tokens columns). No promotional or introductory note applies (the only intro-price footnote, 3, covers Claude Sonnet 5). Footnote 2: cache hits on Sonnet 5.6 are 0.05x base input. Full 1M context at standard pricing (Long context pricing
+  "claude-sonnet-5-6": { input: 2.00, output: 10.00 },
   // gpt-6.3-astra: 2026-12-15 に https://developers.openai.com/api/docs/pricing で確認（自動登録）。
   // 価格表の該当行: | gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |
   // Flagship models section (#text-tokens), Standard tier tab, short context (<=272K input tokens) input/output columns. No promotional or introductory note applies to this model (the page's promo note covers Ultrafast pricing for GPT-6.2 Astra and Sol only).
@@ -117,6 +125,8 @@ export const MODEL_PRICING = {
 // every surface follows — no hunting for hardcoded strings.
 export const MODEL_LABELS = {
   // [auto:labels] 自動登録された行はこの下に入る。
+  "claude-opus-5-6": "Opus 5.6",
+  "claude-sonnet-5-6": "Sonnet 5.6",
   "gpt-6.3-astra": "GPT-6.3 Astra",
   // Anthropic
   "claude-opus-5-5":           "Opus 5.5",
