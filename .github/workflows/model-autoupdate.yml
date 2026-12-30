@@ -173,7 +173,7 @@ jobs:
 
       - name: Publish the detector output
         if: steps.probe.outputs.status == '2' && steps.held.outputs.held != '1'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: detector
           path: new-models.json
@@ -192,14 +192,14 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: detector
 
       - name: Ask Claude for a priced proposal
         # Pinned to the commit v1 pointed at on 2026-12-06. Bump deliberately;
         # a moving tag on a third-party action is remote code in this job.
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -269,7 +269,7 @@ jobs:
             and state plainly anything you could not verify on a page.
 
       - name: Publish the proposal
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: proposal
           path: model-updates.json
@@ -315,11 +315,11 @@ jobs:
       # if it held only the config edit: Gate 2 (`git status --porcelain`) and
       # the commit. The 2026-12-14 run failed exactly there — Gate 2 rejected
       # "inbox/" and the detected model never got registered.
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: detector
           path: ${{ runner.temp }}/inbox
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: proposal
           path: ${{ runner.temp }}/inbox
