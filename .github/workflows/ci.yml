@@ -11,9 +11,14 @@ on:
   # exception: it always creates a run, whatever token raised it.
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -33,3 +38,44 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # The rest mirrors .husky/pre-push. Dependabot PRs never pass through a
+      # local push, and dependabot-sweep.yml merges them on this job's result.
+      - name: Build
+        run: npm run build
+
+      - name: Check SRI in the build
+        # vite 5 -> 8 once dropped every integrity attribute with all tests green.
+        run: node scripts/check-sri.mjs dist/index.html
+
+      - name: Check Functions bundle
+        # --external:*.wasm: Cloudflare Pages resolves the WASM imports itself.
+        run: find functions -name '*.js' | xargs npx esbuild --bundle --format=esm --outdir="$RUNNER_TEMP/functions-check" --platform=neutral '--external:*.wasm'
+
+  # main is production. A red main — above all after an unattended merge —
+  # must reach someone. PRs are left out: their runs get no secrets when
+  # Dependabot opens them, and the sweep reports a failed PR itself.
+  #
+  # A separate job, on purpose: `test` runs `npm ci`, so dependency install
+  # scripts execute on that runner. The webhook is only ever handed to a fresh
+  # runner that installs nothing.
+  notify-main-red:
+    needs: test
+    if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Tell Slack main is red
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/notify-slack.mjs \
+            "🔴 ${GITHUB_REPOSITORY#*/}｜main の CI が失敗（要対応）" \
+            "main は本番です。直前のマージを確認してください。" \
+            "ラン: ${RUN_URL}"
