@@ -197,8 +197,11 @@ jobs:
           name: detector
 
       - name: Ask Claude for a priced proposal
-        # Pinned to the commit v1 pointed at on 2026-12-06. Bump deliberately;
-        # a moving tag on a third-party action is remote code in this job.
+        # Pinned to the commit v1 pointed at on 2026-12-30 (#52, reviewed:
+        # Claude Code 2.1.337 -> 2.1.345 plus prompt-sanitising hardening; no
+        # input changed). Bump deliberately; a moving tag on a third-party
+        # action is remote code in this job. Dependabot proposes bumps weekly
+        # (.github/dependabot.yml) and they are never merged unattended.
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
