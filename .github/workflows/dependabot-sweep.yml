@@ -1,0 +1,121 @@
+# Applies Dependabot security fixes without waiting for a human, and makes sure
+# a human hears about every one it will not apply.
+#
+# Why: #48 (mammoth, high-severity ReDoS) sat for nine days. Dependabot opened
+# it and CI passed, but the owner does not watch this repository, so nothing
+# reached anyone.
+#
+# Why a schedule and not `pull_request`: a workflow triggered by Dependabot gets
+# a read-only token and no Actions secrets. A scheduled run belongs to the
+# repository, so it can merge and post to Slack.
+#
+# What merges (scripts/dependabot-policy.mjs): npm, patch or minor at >= 1.0,
+# every check green (ci.yml's `test` covers tests, build, SRI and Functions),
+# no conflict, and the release public for >= 24 h. One merge per run. main has
+# no branch protection and native auto-merge is off, so this workflow is the gate.
+#
+# Nothing from node_modules runs in these jobs: no `npm ci`, and the scripts
+# import only node builtins and each other.
+
+name: Dependabot sweep
+
+on:
+  schedule:
+    # Every hour at :23 — merge what is safe, announce holds.
+    - cron: "23 * * * *"
+    # 00:05 UTC (= 09:05 JST) — remind about anything still open.
+    - cron: "5 0 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "prs = merge/announce, daily = reminder"
+        type: choice
+        options: [prs, daily]
+        default: prs
+      dry_run:
+        description: "Only print what it would do"
+        type: boolean
+        default: true
+
+permissions: {}
+
+# Two sweeps must not merge from the same snapshot.
+concurrency:
+  group: dependabot-sweep
+  cancel-in-progress: false
+
+env:
+  OWNER: ${{ github.repository_owner }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  # Unset on a schedule, so the comparison is false and the run is real.
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  prs:
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '23 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'prs') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      # PR comments go through the issues API.
+      issues: write
+      # statusCheckRollup.
+      checks: read
+      statuses: read
+      # Only to dispatch ci.yml on main after a merge.
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Sweep Dependabot PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node scripts/dependabot-sweep.mjs prs
+
+  daily:
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '5 0 * * *') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'daily') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      # Lists Dependabot alerts with GITHUB_TOKEN (workflow-syntax docs).
+      vulnerability-alerts: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Remind about open PRs and alerts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node scripts/dependabot-sweep.mjs daily
+
+  # A sweep that dies silently is how #48 happened. Say so.
+  notify-failure:
+    needs: [prs, daily]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Report the failure
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          node scripts/notify-slack.mjs \
+            "🔴 ${GITHUB_REPOSITORY#*/}｜Dependabot 自動処理：失敗（要対応）" \
+            "やること: 下のランを開いて、落ちた場所を確認してください。" \
+            "途中でマージ済みの PR があれば、その PR にコメントが残っています。" \
+            "ラン: ${RUN_URL}"
