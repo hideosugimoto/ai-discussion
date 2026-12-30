@@ -1,0 +1,116 @@
+# Keeps the unattended machinery alive, and says so when it is not.
+#
+# Why: GitHub disables every scheduled workflow in a public repository after
+# 60 days without repository activity, with no documented warning. This
+# repository has gone 42 days without a commit. Everything that runs on its
+# own — dependabot-sweep, model-autoupdate, key-canary, and this file — would
+# stop at once and say nothing. A dead Slack webhook is just as quiet.
+#
+#   keepalive  1st of each month. Commits the date to .github/keepalive.
+#              "[CF-Pages-Skip]" makes Cloudflare Pages skip the deploy
+#              (documented commit-message prefix). GitHub does not define
+#              "repository activity"; a commit is the most basic form of it,
+#              but that it resets the 60 days is not documented.
+#   health     Mondays. Workflow states (re-enables a 60-day disable), the
+#              age of each schedule's last run, the keepalive stamp, and a
+#              Slack probe. Problems go to an issue with an @mention, which
+#              reaches mail even when Slack is dead, and to Slack when alive.
+#
+# Neither job installs dependencies.
+
+name: Health
+
+on:
+  schedule:
+    # 毎週月曜 00:40 UTC (= 09:40 JST)。model-autoupdate (00:00) と key-canary (00:20) の後。
+    - cron: "40 0 * * 1"
+    # 毎月1日 01:00 UTC (= 10:00 JST)。
+    - cron: "0 1 1 * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "health = check, keepalive = commit the stamp"
+        type: choice
+        options: [health, keepalive]
+        default: health
+      dry_run:
+        description: "Only print what it would do"
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: health
+  cancel-in-progress: false
+
+env:
+  OWNER: ${{ github.repository_owner }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  health:
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '40 0 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'health') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read workflows and their runs; re-enable one GitHub disabled.
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Check the unattended machinery
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node scripts/health-check.mjs
+
+  keepalive:
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '0 1 1 * *') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'keepalive') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Commit the stamp
+        run: |
+          stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "$stamp" > .github/keepalive
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/keepalive
+          git commit -m "[CF-Pages-Skip] chore(ci): keepalive ${stamp%%T*}" \
+            -m "GitHub disables scheduled workflows after 60 days without activity. See .github/workflows/health.yml."
+          if [ "$DRY_RUN" = "true" ]; then
+            git show --stat HEAD
+            echo "dry run: not pushing"
+            exit 0
+          fi
+          # main may have moved since checkout; one rebase covers it.
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+
+  notify-failure:
+    needs: [keepalive]
+    if: always() && needs.keepalive.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Report the failure
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          node scripts/notify-slack.mjs \
+            "🔴 ${GITHUB_REPOSITORY#*/}｜生存コミット：失敗（要対応）" \
+            "60日ルールで定期実行が止まるのを防ぐコミットができませんでした。" \
+            "ラン: ${RUN_URL}"
