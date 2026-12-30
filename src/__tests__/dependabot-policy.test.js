@@ -11,6 +11,10 @@ import {
   alreadyNotified,
   alertsWithoutPr,
   stalePrs,
+  changedFilesIssue,
+  lockChanges,
+  evaluateLockChanges,
+  MAX_LOCK_CHANGES,
 } from "../../scripts/dependabot-policy.mjs";
 
 const NOW = new Date("2026-12-30T12:00:00Z");
@@ -34,7 +38,7 @@ function pr(overrides = {}) {
   };
 }
 
-const ctx = (o = {}) => ({ releasedAt: OLD_RELEASE, now: NOW, minAgeHours: 24, ...o });
+const ctx = (o = {}) => ({ releasedAt: OLD_RELEASE, now: NOW, minAgeHours: 24, lockReport: { hold: [], wait: [] }, ...o });
 
 describe("parseBumpTitle", () => {
   it("reads a production bump", () => {
@@ -184,6 +188,27 @@ describe("decide", () => {
     expect(decide(pr(), ctx({ releasedAt: "not a date" })).action).toBe("hold");
   });
 
+  it("holds when the lock file was not inspected", () => {
+    expect(decide(pr(), ctx({ lockReport: undefined })).action).toBe("hold");
+  });
+
+  it("holds on any lock problem, and says which", () => {
+    const d = decide(pr(), ctx({ lockReport: { hold: ["evil@1.0.0 の取得元が npm 以外"], wait: [] } }));
+    expect(d.action).toBe("hold");
+    expect(d.reason).toMatch(/evil@1\.0\.0/);
+  });
+
+  it("keeps a long lock report readable", () => {
+    const hold = Array.from({ length: 25 }, (_, i) => `p${i}`);
+    const d = decide(pr(), ctx({ lockReport: { hold, wait: [] } }));
+    expect(d.reason).toMatch(/p4 ほか 20 件/);
+    expect(d.reason).not.toMatch(/p5/);
+  });
+
+  it("waits while a transitive release is still young", () => {
+    expect(decide(pr(), ctx({ lockReport: { hold: [], wait: ["dep@2.0.1 公開から 3 時間"] } })).action).toBe("wait");
+  });
+
   it("checks version kind before checks, so a major bump never waits silently", () => {
     const d = decide(pr({ title: "chore(deps): bump x from 1.0.0 to 2.0.0", statusCheckRollup: [] }), ctx());
     expect(d.action).toBe("hold");
@@ -201,6 +226,96 @@ describe("hold notifications", () => {
 
   it("is an HTML comment, so it does not show on the PR", () => {
     expect(holdMarker("abc", "x")).toMatch(/^<!-- .* -->$/);
+  });
+});
+
+describe("changedFilesIssue", () => {
+  it("accepts a change confined to the manifest and the lock", () => {
+    expect(changedFilesIssue(["package.json", "package-lock.json"])).toBeNull();
+    expect(changedFilesIssue(["package-lock.json"])).toBeNull();
+  });
+
+  it("rejects anything else, including an empty list it could not read", () => {
+    expect(changedFilesIssue(["package-lock.json", ".github/workflows/ci.yml"])).toMatch(/ci\.yml/);
+    expect(changedFilesIssue([])).not.toBeNull();
+  });
+});
+
+describe("lockChanges", () => {
+  const reg = (n, v) => `https://registry.npmjs.org/${n}/-/${n.split("/").pop()}-${v}.tgz`;
+  const base = {
+    packages: {
+      "": { name: "app", version: "0.0.0" },
+      "node_modules/mammoth": { version: "1.12.0", resolved: reg("mammoth", "1.12.0") },
+      "node_modules/a": { version: "1.0.0", resolved: reg("a", "1.0.0") },
+      "node_modules/gone": { version: "1.0.0", resolved: reg("gone", "1.0.0") },
+    },
+  };
+  const head = {
+    packages: {
+      "": { name: "app", version: "0.0.0" },
+      "node_modules/mammoth": { version: "1.12.3", resolved: reg("mammoth", "1.12.3") },
+      "node_modules/a": { version: "1.0.0", resolved: reg("a", "1.0.0") },
+      "node_modules/x/node_modules/@s/new": { version: "2.0.0", resolved: reg("@s/new", "2.0.0") },
+    },
+  };
+
+  it("lists changed and added entries, not unchanged or removed ones", () => {
+    expect(lockChanges(base, head)).toEqual([
+      { path: "node_modules/mammoth", name: "mammoth", from: "1.12.0", to: "1.12.3", resolved: reg("mammoth", "1.12.3"), link: false },
+      { path: "node_modules/x/node_modules/@s/new", name: "@s/new", from: null, to: "2.0.0", resolved: reg("@s/new", "2.0.0"), link: false },
+    ]);
+  });
+
+  it("notices a changed tarball URL even when the version is the same", () => {
+    const swapped = structuredClone(base);
+    swapped.packages["node_modules/a"].resolved = "https://evil.example/a-1.0.0.tgz";
+    expect(lockChanges(base, swapped).map((c) => c.name)).toEqual(["a"]);
+  });
+});
+
+describe("evaluateLockChanges", () => {
+  const change = (o = {}) => ({
+    path: "node_modules/a",
+    name: "a",
+    from: "1.0.0",
+    to: "1.0.1",
+    resolved: "https://registry.npmjs.org/a/-/a-1.0.1.tgz",
+    link: false,
+    ...o,
+  });
+  const times = (o = {}) => ({ "a@1.0.1": OLD_RELEASE, ...o });
+
+  it("passes an aged registry patch", () => {
+    expect(evaluateLockChanges([change()], times(), NOW, 24)).toEqual({ hold: [], wait: [] });
+  });
+
+  it("holds a tarball from anywhere but the npm registry", () => {
+    expect(evaluateLockChanges([change({ resolved: "https://evil.example/a.tgz" })], times(), NOW, 24).hold).toHaveLength(1);
+    expect(evaluateLockChanges([change({ resolved: "git+ssh://git@github.com/x/a.git" })], times(), NOW, 24).hold).toHaveLength(1);
+  });
+
+  it("holds a linked or unresolved entry", () => {
+    expect(evaluateLockChanges([change({ link: true })], times(), NOW, 24).hold).toHaveLength(1);
+    expect(evaluateLockChanges([change({ resolved: undefined })], times(), NOW, 24).hold).toHaveLength(1);
+  });
+
+  it("holds a transitive major bump", () => {
+    expect(evaluateLockChanges([change({ to: "2.0.0", resolved: "https://registry.npmjs.org/a/-/a-2.0.0.tgz" })], { "a@2.0.0": OLD_RELEASE }, NOW, 24).hold).toHaveLength(1);
+  });
+
+  it("accepts a newly added package once it has aged", () => {
+    expect(evaluateLockChanges([change({ from: null })], times(), NOW, 24)).toEqual({ hold: [], wait: [] });
+  });
+
+  it("waits on a young release and holds an unknown release time", () => {
+    expect(evaluateLockChanges([change()], times({ "a@1.0.1": "2026-12-30T10:00:00Z" }), NOW, 24).wait).toHaveLength(1);
+    expect(evaluateLockChanges([change()], {}, NOW, 24).hold).toHaveLength(1);
+  });
+
+  it("holds a lock change too large to review this way", () => {
+    const many = Array.from({ length: MAX_LOCK_CHANGES + 1 }, (_, i) => change({ name: `p${i}` }));
+    expect(evaluateLockChanges(many, {}, NOW, 24).hold).toHaveLength(1);
   });
 });
 

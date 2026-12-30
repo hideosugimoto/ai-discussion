@@ -16,7 +16,11 @@ import { execFileSync } from "node:child_process";
 import { notify } from "./notify-slack.mjs";
 import {
   DEFAULT_MIN_RELEASE_AGE_HOURS,
+  MAX_LOCK_CHANGES,
   alertsWithoutPr,
+  changedFilesIssue,
+  evaluateLockChanges,
+  lockChanges,
   alreadyNotified,
   decide,
   holdMarker,
@@ -25,7 +29,7 @@ import {
 } from "./dependabot-policy.mjs";
 
 const GRACE_HOURS = 24;
-const PR_FIELDS = "number,title,url,createdAt,headRefName,headRefOid,mergeStateStatus,statusCheckRollup,comments";
+const PR_FIELDS = "number,title,url,createdAt,headRefName,headRefOid,baseRefOid,files,mergeStateStatus,statusCheckRollup,comments";
 
 function env(name) {
   const v = process.env[name];
@@ -54,18 +58,46 @@ function listOpenPrs() {
 // that one PR; `pr view` asks.
 const viewPr = (number) => ghJson(["pr", "view", String(number), "--repo", REPO, "--json", PR_FIELDS]);
 
-// The full packument carries `time`; the abbreviated one does not.
-async function releasedAt(name, version) {
-  try {
-    const res = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2F")}`, {
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) return null;
-    const doc = await res.json();
-    return doc.time?.[version] ?? null;
-  } catch {
-    return null;
+// The full packument carries `time`; the abbreviated one does not. Cached per
+// package for the run: a lock change can name the same package twice.
+const timeCache = new Map();
+async function publishTimes(name) {
+  if (!timeCache.has(name)) {
+    timeCache.set(
+      name,
+      (async () => {
+        try {
+          const res = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2F")}`, {
+            headers: { accept: "application/json" },
+          });
+          return res.ok ? ((await res.json()).time ?? {}) : {};
+        } catch {
+          return {};
+        }
+      })(),
+    );
   }
+  return timeCache.get(name);
+}
+
+const releasedAt = async (name, version) => (await publishTimes(name))[version] ?? null;
+
+// Raw media type: the JSON form of the contents API stops at 1 MB.
+function lockAt(sha) {
+  return JSON.parse(
+    gh(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${REPO}/contents/package-lock.json?ref=${sha}`]),
+  );
+}
+
+// Everything that would ship, not only the package the title names.
+async function inspectLock(pr) {
+  const filesIssue = changedFilesIssue((pr.files ?? []).map((f) => f.path));
+  if (filesIssue) return { hold: [filesIssue], wait: [] };
+  const changes = lockChanges(lockAt(pr.baseRefOid), lockAt(pr.headRefOid));
+  if (changes.length > MAX_LOCK_CHANGES) return evaluateLockChanges(changes, {}, new Date(), MIN_AGE);
+  const times = {};
+  for (const c of changes) times[`${c.name}@${c.to}`] = await releasedAt(c.name, c.to);
+  return evaluateLockChanges(changes, times, new Date(), MIN_AGE);
 }
 
 const slack = (title, lines) => notify(process.env.SLACK_WEBHOOK_URL, title, lines);
@@ -73,7 +105,7 @@ const slack = (title, lines) => notify(process.env.SLACK_WEBHOOK_URL, title, lin
 async function mergePr(pr, d) {
   const { name, from, to } = d.bump;
   gh(["pr", "merge", String(pr.number), "--repo", REPO, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
-  gh(["pr", "comment", String(pr.number), "--repo", REPO, "--body", `自動マージしました（${d.reason}・CI 通過・公開から ${MIN_AGE} 時間以上）。\n\nラン: ${RUN_URL}`]);
+  gh(["pr", "comment", String(pr.number), "--repo", REPO, "--body", `自動マージしました（${d.reason}・CI 通過・lock 内の全変更が npm 由来で公開から ${MIN_AGE} 時間以上）。\n\nラン: ${RUN_URL}`]);
   await slack(`✅ ${REPO_NAME}｜依存の更新：自動マージしました（対応不要）`, [
     `${name} ${from} → ${to}（${d.reason}）`,
     "CI（テスト・ビルド・SRI・Functions）通過済み。main へのマージで本番に反映されます。",
@@ -104,7 +136,8 @@ async function sweepPrs() {
     const pr = viewPr(number);
     const bump = parseBumpTitle(pr.title);
     const released = bump ? await releasedAt(bump.name, bump.to) : null;
-    const d = decide(pr, { releasedAt: released, now: new Date(), minAgeHours: MIN_AGE });
+    const lockReport = await inspectLock(pr);
+    const d = decide(pr, { releasedAt: released, now: new Date(), minAgeHours: MIN_AGE, lockReport });
     console.log(`[sweep] #${number} ${d.action} (${d.code}): ${d.reason}`);
     if (DRY_RUN) continue;
     if (d.action === "merge") {

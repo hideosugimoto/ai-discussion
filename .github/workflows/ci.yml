@@ -11,9 +11,14 @@ on:
   # exception: it always creates a run, whatever token raised it.
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -47,11 +52,25 @@ jobs:
         # --external:*.wasm: Cloudflare Pages resolves the WASM imports itself.
         run: find functions -name '*.js' | xargs npx esbuild --bundle --format=esm --outdir="$RUNNER_TEMP/functions-check" --platform=neutral '--external:*.wasm'
 
-      # main is production. A red main — above all after an unattended merge —
-      # must reach someone. PRs are left out: their runs get no secrets when
-      # Dependabot opens them, and the sweep reports a failed PR itself.
+  # main is production. A red main — above all after an unattended merge —
+  # must reach someone. PRs are left out: their runs get no secrets when
+  # Dependabot opens them, and the sweep reports a failed PR itself.
+  #
+  # A separate job, on purpose: `test` runs `npm ci`, so dependency install
+  # scripts execute on that runner. The webhook is only ever handed to a fresh
+  # runner that installs nothing.
+  notify-main-red:
+    needs: test
+    if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Tell Slack main is red
-        if: failure() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
