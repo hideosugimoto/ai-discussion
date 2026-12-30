@@ -76,14 +76,20 @@ const DEAD_BODIES = new Set([
   "no_service_id",
 ]);
 
-// The probe sends a payload without text. A live webhook answers no_text and
-// posts nothing; anything else that is not a documented "dead" answer is
+// The probe sends `{}`, which cannot post anything. Measured on 2026-12-30:
+// the live webhook answered 400 invalid_payload, and a made-up hook answered
+// 404 no_team whatever the payload, so Slack rejects a bad hook before it
+// looks at the payload. A payload error therefore means the hook is good.
+// (The docs name no_text for a missing text; it was not what came back.)
+// Anything that is neither a payload error nor a documented "dead" answer is
 // reported as unknown rather than guessed.
+const ALIVE_BODIES = new Set(["invalid_payload", "no_text"]);
+
 export function classifySlackProbe(r) {
   if (r.unset) return { state: "dead", text: "SLACK_WEBHOOK_URL が設定されていません" };
   if (r.error) return { state: "unknown", text: `Slack に接続できませんでした（${r.error}）` };
   const body = String(r.body ?? "").trim();
-  if (body === "no_text") return { state: "alive", text: "Slack webhook は有効です" };
+  if (r.status === 400 && ALIVE_BODIES.has(body)) return { state: "alive", text: "Slack webhook は有効です" };
   // Slack's error bodies are short snake_case tokens; anything else is not
   // echoed on any path.
   const token = /^[a-z_]{1,40}$/.test(body) ? body : "(本文は省略)";
