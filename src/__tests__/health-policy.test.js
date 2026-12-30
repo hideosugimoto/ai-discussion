@@ -113,6 +113,17 @@ describe("classifySlackProbe", () => {
     expect(classifySlackProbe({ status: 400, body: "no_text" }).state).toBe("alive");
   });
 
+  // Measured 2026-12-30: the live webhook answered `{}` with 400
+  // invalid_payload, and a made-up hook answered 404 no_team for both `{}` and
+  // a valid payload — Slack checks the hook before it reads the payload.
+  it("reads invalid_payload as alive, as the live webhook answered", () => {
+    expect(classifySlackProbe({ status: 400, body: "invalid_payload" }).state).toBe("alive");
+  });
+
+  it("reads no_team as dead, as a made-up hook answered", () => {
+    expect(classifySlackProbe({ status: 404, body: "no_team" }).state).toBe("dead");
+  });
+
   it.each([
     [{ status: 404, body: "no_service" }],
     [{ status: 403, body: "no_active_hooks" }],
