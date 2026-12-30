@@ -88,6 +88,10 @@ describe("redactSecret", () => {
     expect(redactSecret(`Failed to parse URL from ${url} (x ${url})`, url)).toBe("Failed to parse URL from [REDACTED] (x [REDACTED])");
   });
 
+  it("also removes the path and the final token, which are secret on their own", () => {
+    expect(redactSecret("path /services/T000/B000/XXXX and token XXXX", url)).toBe("path [REDACTED] and token [REDACTED]");
+  });
+
   it("leaves text alone when no secret is set", () => {
     expect(redactSecret("abc", "")).toBe("abc");
     expect(redactSecret("abc", undefined)).toBe("abc");
@@ -125,6 +129,12 @@ describe("classifySlackProbe", () => {
 
   it("never echoes the response body into a public issue beyond a short token", () => {
     expect(classifySlackProbe({ status: 500, body: "x".repeat(500) }).text.length).toBeLessThan(120);
+  });
+
+  it("does not echo an arbitrary body on the dead path either", () => {
+    const d = classifySlackProbe({ status: 404, body: "Not found: /services/T000/B000/XXXX" });
+    expect(d.state).toBe("dead");
+    expect(d.text).not.toMatch(/services|XXXX/);
   });
 
   it("does not guess on anything else", () => {

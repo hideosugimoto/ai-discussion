@@ -115,7 +115,7 @@ async function main() {
   // Defence in depth: nothing below reaches the log, the issue or Slack
   // without the webhook URL removed.
   const problems = found.map((p) => redactSecret(p, process.env.SLACK_WEBHOOK_URL));
-  console.log(`[health] slack: ${slack.state} — ${slack.text}`);
+  console.log(`[health] slack: ${slack.state} — ${redactSecret(slack.text, process.env.SLACK_WEBHOOK_URL)}`);
   console.log(`[health] ${problems.length} problem(s)${DRY_RUN ? " — dry run" : ""}`);
   for (const p of problems) console.log(`  - ${p}`);
 

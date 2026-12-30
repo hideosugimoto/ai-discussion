@@ -84,11 +84,12 @@ export function classifySlackProbe(r) {
   if (r.error) return { state: "unknown", text: `Slack に接続できませんでした（${r.error}）` };
   const body = String(r.body ?? "").trim();
   if (body === "no_text") return { state: "alive", text: "Slack webhook は有効です" };
-  if (DEAD_BODIES.has(body) || r.status === 404 || r.status === 410) {
-    return { state: "dead", text: `Slack webhook が無効です（HTTP ${r.status} ${body}）。Slack で作り直して Secret を更新してください` };
-  }
-  // Slack's error bodies are short snake_case tokens; anything else is not echoed.
+  // Slack's error bodies are short snake_case tokens; anything else is not
+  // echoed on any path.
   const token = /^[a-z_]{1,40}$/.test(body) ? body : "(本文は省略)";
+  if (DEAD_BODIES.has(body) || r.status === 404 || r.status === 410) {
+    return { state: "dead", text: `Slack webhook が無効です（HTTP ${r.status} ${token}）。Slack で作り直して Secret を更新してください` };
+  }
   return { state: "unknown", text: `Slack webhook の応答を判定できません（HTTP ${r.status} ${token}）` };
 }
 
@@ -99,6 +100,20 @@ export function probeErrorLabel(e) {
   return String(e?.cause?.code ?? e?.name ?? "Error");
 }
 
+// The full URL, its path, and its last segment (the token) are each secret.
+// Longest first, so the URL is not half-replaced by its own path.
 export function redactSecret(text, secret) {
-  return secret ? String(text).split(secret).join("[REDACTED]") : String(text);
+  let out = String(text);
+  if (!secret) return out;
+  const parts = [secret];
+  try {
+    const { pathname } = new URL(secret);
+    const last = pathname.split("/").filter(Boolean).pop();
+    if (pathname.length > 1) parts.push(pathname);
+    if (last && last.length >= 4) parts.push(last);
+  } catch {
+    // not a URL: the whole value is all there is to remove
+  }
+  for (const p of parts) out = out.split(p).join("[REDACTED]");
+  return out;
 }
