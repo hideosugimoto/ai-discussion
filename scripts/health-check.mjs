@@ -14,7 +14,15 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { notify } from "./notify-slack.mjs";
-import { SCHEDULED, classifySlackProbe, keepaliveProblem, runProblems, workflowProblems } from "./health-policy.mjs";
+import {
+  SCHEDULED,
+  classifySlackProbe,
+  keepaliveProblem,
+  probeErrorLabel,
+  redactSecret,
+  runProblems,
+  workflowProblems,
+} from "./health-policy.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY;
 if (!REPO) throw new Error("GITHUB_REPOSITORY is not set");
@@ -69,7 +77,7 @@ async function probeSlack() {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     return classifySlackProbe({ status: res.status, body: await res.text() });
   } catch (e) {
-    return classifySlackProbe({ error: e.message });
+    return classifySlackProbe({ error: probeErrorLabel(e) });
   }
 }
 
@@ -102,8 +110,11 @@ function reportOnIssue(problems) {
 async function main() {
   const now = new Date();
   const slack = await probeSlack();
-  const problems = [...checkWorkflows(), ...checkRuns(now), ...checkKeepalive(now)];
-  if (slack.state !== "alive") problems.push(slack.text);
+  const found = [...checkWorkflows(), ...checkRuns(now), ...checkKeepalive(now)];
+  if (slack.state !== "alive") found.push(slack.text);
+  // Defence in depth: nothing below reaches the log, the issue or Slack
+  // without the webhook URL removed.
+  const problems = found.map((p) => redactSecret(p, process.env.SLACK_WEBHOOK_URL));
   console.log(`[health] slack: ${slack.state} — ${slack.text}`);
   console.log(`[health] ${problems.length} problem(s)${DRY_RUN ? " — dry run" : ""}`);
   for (const p of problems) console.log(`  - ${p}`);

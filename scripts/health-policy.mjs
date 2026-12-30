@@ -87,5 +87,18 @@ export function classifySlackProbe(r) {
   if (DEAD_BODIES.has(body) || r.status === 404 || r.status === 410) {
     return { state: "dead", text: `Slack webhook が無効です（HTTP ${r.status} ${body}）。Slack で作り直して Secret を更新してください` };
   }
-  return { state: "unknown", text: `Slack webhook の応答を判定できません（HTTP ${r.status} ${body.slice(0, 80)}）` };
+  // Slack's error bodies are short snake_case tokens; anything else is not echoed.
+  const token = /^[a-z_]{1,40}$/.test(body) ? body : "(本文は省略)";
+  return { state: "unknown", text: `Slack webhook の応答を判定できません（HTTP ${r.status} ${token}）` };
+}
+
+// The issue and the run log are public, and the webhook URL is the secret. A
+// fetch error message can contain the URL ("Failed to parse URL from ..."),
+// so only a code or the error class is kept.
+export function probeErrorLabel(e) {
+  return String(e?.cause?.code ?? e?.name ?? "Error");
+}
+
+export function redactSecret(text, secret) {
+  return secret ? String(text).split(secret).join("[REDACTED]") : String(text);
 }

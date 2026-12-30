@@ -8,6 +8,8 @@ import {
   runProblems,
   keepaliveProblem,
   classifySlackProbe,
+  redactSecret,
+  probeErrorLabel,
 } from "../../scripts/health-policy.mjs";
 
 const NOW = new Date("2027-01-04T00:40:00Z");
@@ -78,6 +80,29 @@ describe("keepaliveProblem", () => {
   });
 });
 
+describe("redactSecret", () => {
+  // The issue is public. The webhook URL is the secret.
+  const url = "https://hooks.slack.com/services/T000/B000/XXXX";
+
+  it("removes the secret wherever it appears", () => {
+    expect(redactSecret(`Failed to parse URL from ${url} (x ${url})`, url)).toBe("Failed to parse URL from [REDACTED] (x [REDACTED])");
+  });
+
+  it("leaves text alone when no secret is set", () => {
+    expect(redactSecret("abc", "")).toBe("abc");
+    expect(redactSecret("abc", undefined)).toBe("abc");
+  });
+});
+
+describe("probeErrorLabel", () => {
+  it("keeps only the error code, never the message", () => {
+    const e = new TypeError("Failed to parse URL from https://hooks.slack.com/services/T/B/SECRET");
+    expect(probeErrorLabel(e)).toBe("TypeError");
+    const net = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+    expect(probeErrorLabel(net)).toBe("ECONNRESET");
+  });
+});
+
 describe("classifySlackProbe", () => {
   // The probe posts a payload with no text. A live webhook refuses it.
   it("reads no_text as alive", () => {
@@ -96,6 +121,10 @@ describe("classifySlackProbe", () => {
 
   it("reads an unset secret as dead", () => {
     expect(classifySlackProbe({ unset: true }).state).toBe("dead");
+  });
+
+  it("never echoes the response body into a public issue beyond a short token", () => {
+    expect(classifySlackProbe({ status: 500, body: "x".repeat(500) }).text.length).toBeLessThan(120);
   });
 
   it("does not guess on anything else", () => {
