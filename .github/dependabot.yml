@@ -1,0 +1,28 @@
+# Security updates for npm need no entry here: they are switched on in the
+# repository settings, and dependabot-sweep.yml merges the safe ones.
+#
+# This file adds one thing: weekly version updates for the GitHub Actions the
+# workflows use, which were bumped by hand until now (#33, #46). They come as a
+# single grouped PR, which the sweep does not merge (not npm, no single version
+# in the title): it is announced on Slack and repeated each morning until a
+# human merges or closes it. anthropics/claude-code-action is pinned by SHA in
+# model-autoupdate.yml so that a bump is deliberate; this PR is that deliberate
+# step.
+#
+# npm version updates are left off on purpose: they would only raise how often
+# production changes, without fixing anything.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:30"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions:
+        patterns: ["*"]
