@@ -10,8 +10,12 @@
 
 // Scheduled workflows and how stale their last scheduled run may be. The
 // margins absorb GitHub's schedule delays and the odd dropped run.
+//
+// dependabot-sweep: measured 2026-12-30 14:33 UTC to 2027-01-02 06:50 UTC,
+// the hourly cron fired 13 times, 0.9 to 9.0 h apart (mostly 5-6 h). 12 h
+// is the longest observed gap plus margin; 3 h would have alarmed most days.
 export const SCHEDULED = [
-  { path: ".github/workflows/dependabot-sweep.yml", label: "Dependabot 自動処理（毎時）", maxAgeHours: 3 },
+  { path: ".github/workflows/dependabot-sweep.yml", label: "Dependabot 自動処理（毎時）", maxAgeHours: 12 },
   { path: ".github/workflows/key-canary.yml", label: "API キー死活監視（毎日）", maxAgeHours: 30 },
   { path: ".github/workflows/model-autoupdate.yml", label: "モデル自動更新（毎週月曜）", maxAgeHours: 7 * 24 + 6 },
 ];
