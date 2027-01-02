@@ -1,6 +1,6 @@
-// Tests for pure helpers in src/apiProxy.js
+// Tests for the ChatGPT chunk extractor shared by both call paths
 import { describe, it, expect } from "vitest";
-import { extractChatGPTChunk } from "../apiProxy.js";
+import { extractChatGPTChunk } from "../lib/aiStream.js";
 
 describe("extractChatGPTChunk", () => {
   it("reads text from a Chat Completions delta (shared / no-search)", () => {

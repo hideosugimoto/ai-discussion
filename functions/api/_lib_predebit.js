@@ -73,7 +73,11 @@ export async function refundPreDebit(db, { rowId, userId, estimatedMicro, now = 
 //                would make the proxy eat a cost it really incurred; keeping
 //                it over-charges at most one request, and the anomaly is
 //                visible because input/output tokens stay 0 on the row.
-export function settlementFor({ inputTokens, outputTokens, forwardedBytes }) {
+//                Also used when the client left before the output count came:
+//                Claude reports input first, so reconciling on that alone would
+//                bill the partial answer's output at zero.
+export function settlementFor({ inputTokens, outputTokens, forwardedBytes, clientGone = false }) {
+  if (clientGone && !outputTokens) return "keep";
   if (inputTokens > 0 || outputTokens > 0) return "reconcile";
   if (!forwardedBytes) return "refund";
   return "keep";

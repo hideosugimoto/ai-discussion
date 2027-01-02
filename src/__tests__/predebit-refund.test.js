@@ -35,6 +35,13 @@ describe("settlementFor", () => {
   });
 });
 
+describe("settlementFor when the client left mid-answer", () => {
+  it("keeps the estimate until an output count is known", () => {
+    expect(settlementFor({ inputTokens: 900, outputTokens: 0, forwardedBytes: 500, clientGone: true })).toBe("keep");
+    expect(settlementFor({ inputTokens: 900, outputTokens: 40, forwardedBytes: 500, clientGone: true })).toBe("reconcile");
+  });
+});
+
 describe("refundPlan", () => {
   const plan = refundPlan({ rowId: 42, userId: "u1", estimatedMicro: 6000, today: "2026-12-06" });
 

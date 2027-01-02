@@ -11,6 +11,7 @@ import {
   calcSearchCostMicro,
   nativeSearchPricingKey,
   calcAnthropicCacheCostMicro,
+  outputCeiling,
 } from "../../../src/models.config.js";
 
 // Output ceiling any single call may request. 1500 stays the default (panel
@@ -20,6 +21,23 @@ const DEFAULT_OUTPUT_TOKENS = 1500;
 // Per-fetch cap on how much of a page enters the context. A large page is
 // ~25k tokens; without this, one fetch can cost more than the whole round.
 const MAX_FETCH_CONTENT_TOKENS = 6000;
+
+// Abort an upstream that has gone silent. Slightly under the browser's own 90s
+// limit (src/lib/aiStream.js), so the pre-debit is settled here before the
+// client gives up and disconnects.
+const UPSTREAM_IDLE_MS = 80_000;
+
+function createWatchdog() {
+  const controller = new AbortController();
+  let timer;
+  const clear = () => clearTimeout(timer);
+  const touch = () => {
+    clear();
+    timer = setTimeout(() => controller.abort(), UPSTREAM_IDLE_MS);
+  };
+  touch();
+  return { signal: controller.signal, touch, clear };
+}
 
 // Layer 4: Input validation
 function validateRequest(body) {
@@ -155,7 +173,7 @@ function buildAnthropicUserMessages(message, userParts) {
 
 // Provider-specific API calls. `nativeSearch` enables each provider's own web
 // search tool (searchMode === "native"); maxUses bounds the agentic loop.
-async function callAnthropic(apiKey, model, system, message, userParts, nativeSearch, maxUses, nativeFetch, maxTokens) {
+async function callAnthropic(apiKey, model, system, message, userParts, nativeSearch, maxUses, nativeFetch, maxTokens, signal) {
   const body = {
     model,
     max_tokens: maxTokens || DEFAULT_OUTPUT_TOKENS,
@@ -195,10 +213,11 @@ async function callAnthropic(apiKey, model, system, message, userParts, nativeSe
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
-async function callOpenAI(apiKey, model, system, message, maxTokens) {
+async function callOpenAI(apiKey, model, system, message, maxTokens, signal) {
   // Chat Completions path (shared / no-search mode). Native search uses the
   // Responses API instead (callOpenAIResponses) — web_search isn't available here.
   return fetch("https://api.openai.com/v1/chat/completions", {
@@ -209,7 +228,7 @@ async function callOpenAI(apiKey, model, system, message, maxTokens) {
     },
     body: JSON.stringify({
       model,
-      max_completion_tokens: Math.max(maxTokens || 0, 8192),
+      max_completion_tokens: outputCeiling(maxTokens),
       stream: true,
       stream_options: { include_usage: true },
       // Reasoning effort "low": GPT-5.x defaults to "medium", whose hidden
@@ -223,13 +242,14 @@ async function callOpenAI(apiKey, model, system, message, maxTokens) {
         { role: "user", content: message },
       ],
     }),
+    signal,
   });
 }
 
 // OpenAI native search: Responses API (/v1/responses) with the web_search tool.
 // Streaming emits response.output_text.delta events; usage + web_search tool
 // calls arrive on the response.completed event.
-async function callOpenAIResponses(apiKey, model, system, message, maxTokens) {
+async function callOpenAIResponses(apiKey, model, system, message, maxTokens, signal) {
   return fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -239,17 +259,18 @@ async function callOpenAIResponses(apiKey, model, system, message, maxTokens) {
     body: JSON.stringify({
       model,
       stream: true,
-      max_output_tokens: Math.max(maxTokens || 0, 8192),
+      max_output_tokens: outputCeiling(maxTokens),
       // Same cost lever as the Chat path; "low" still reasons over search results.
       reasoning: { effort: "low" },
       instructions: system,
       input: message,
       tools: [{ type: "web_search" }],
     }),
+    signal,
   });
 }
 
-async function callGoogle(apiKey, model, system, message, nativeSearch, maxTokens) {
+async function callGoogle(apiKey, model, system, message, nativeSearch, maxTokens, signal) {
   const body = {
     system_instruction: { parts: [{ text: system }] },
     contents: [{ parts: [{ text: message }] }],
@@ -259,7 +280,7 @@ async function callGoogle(apiKey, model, system, message, nativeSearch, maxToken
     // uses thinkingLevel, not the 2.x thinkingBudget — setting both errors.)
     // 3.8 Flash accepts low/medium/high only: it dropped the "minimal" level
     // that 3.6 Flash had, so don't reach for "minimal" to cut cost further.
-    generationConfig: { maxOutputTokens: Math.max(maxTokens || 0, 8192), thinkingConfig: { thinkingLevel: "low" } },
+    generationConfig: { maxOutputTokens: outputCeiling(maxTokens), thinkingConfig: { thinkingLevel: "low" } },
   };
   if (nativeSearch) {
     body.tools = [{ google_search: {} }];
@@ -273,6 +294,7 @@ async function callGoogle(apiKey, model, system, message, nativeSearch, maxToken
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify(body),
+      signal,
     }
   );
 }
@@ -367,18 +389,20 @@ export async function onRequestPost(context) {
   const nativeFetch = nativeSearch && body.nativeFetch === true;
 
   // Call upstream API
+  const watchdog = createWatchdog();
   let upstream;
   try {
     if (provider === "anthropic") {
-      upstream = await callAnthropic(apiKey, body.model, body.system, body.message, body.userParts, nativeSearch, body.searchMaxUses, nativeFetch, requestedMaxTokens);
+      upstream = await callAnthropic(apiKey, body.model, body.system, body.message, body.userParts, nativeSearch, body.searchMaxUses, nativeFetch, requestedMaxTokens, watchdog.signal);
     } else if (provider === "openai") {
       upstream = nativeSearch
-        ? await callOpenAIResponses(apiKey, body.model, body.system, body.message, requestedMaxTokens)
-        : await callOpenAI(apiKey, body.model, body.system, body.message, requestedMaxTokens);
+        ? await callOpenAIResponses(apiKey, body.model, body.system, body.message, requestedMaxTokens, watchdog.signal)
+        : await callOpenAI(apiKey, body.model, body.system, body.message, requestedMaxTokens, watchdog.signal);
     } else if (provider === "google") {
-      upstream = await callGoogle(apiKey, body.model, body.system, body.message, nativeSearch, requestedMaxTokens);
+      upstream = await callGoogle(apiKey, body.model, body.system, body.message, nativeSearch, requestedMaxTokens, watchdog.signal);
     }
   } catch (e) {
+    watchdog.clear();
     await refundPreDebit(env.DB, { rowId: preDebitRowId, userId: user.sub, estimatedMicro });
     return new Response(
       JSON.stringify({ error: "Upstream API call failed" }),
@@ -387,6 +411,7 @@ export async function onRequestPost(context) {
   }
 
   if (!upstream.ok) {
+    watchdog.clear();
     // Nothing was generated, so the reservation is cancelled. This is the path
     // a depleted provider balance takes (402): without the refund, every retry
     // against a dead key ate the user's monthly cap.
@@ -421,18 +446,26 @@ export async function onRequestPost(context) {
       // Whether anything actually reached the client. Decides how a stream
       // that reported no usage settles (see settlementFor).
       let forwardedBytes = 0;
+      // The user pressed stop, closed the tab, or timed out.
+      let clientGone = false;
 
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          watchdog.touch();
 
           const chunk = decoder.decode(value, { stream: true });
           buffer += chunk;
 
           // Forward raw SSE to client
           const encoded = encoder.encode(chunk);
-          await writer.write(encoded);
+          try {
+            await writer.write(encoded);
+          } catch {
+            clientGone = true;
+            break;
+          }
           forwardedBytes += encoded.byteLength;
 
           // Extract token usage from SSE events
@@ -520,12 +553,17 @@ export async function onRequestPost(context) {
         // keeps the settlement reachable; the client already sees the stream
         // end, and the usage parsed so far is what gets billed.
       } finally {
-        await writer.close();
+        watchdog.clear();
+        // Stop paying for an answer nobody is reading. No-op after a normal end.
+        await reader.cancel().catch(() => {});
+        // close() rejects when the client has disconnected. Unguarded, that
+        // rejection skipped the settlement below on every stopped turn.
+        await writer.close().catch(() => {});
       }
 
       // Settle the pre-debit. Reached on every exit from the pump above.
       const latencyMs = Date.now() - apiCallStart;
-      const settlement = settlementFor({ inputTokens, outputTokens, forwardedBytes });
+      const settlement = settlementFor({ inputTokens, outputTokens, forwardedBytes, clientGone });
       if (settlement === "refund") {
         await refundPreDebit(env.DB, { rowId: preDebitRowId, userId, estimatedMicro });
       }

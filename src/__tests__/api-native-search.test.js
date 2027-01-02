@@ -34,7 +34,7 @@ const urlOf = (fn) => fn.mock.calls[0][0];
 afterEach(() => { vi.restoreAllMocks(); delete global.fetch; });
 
 describe("callClaude native search", () => {
-  const CHUNK = JSON.stringify({ delta: { text: "本文" } });
+  const CHUNK = JSON.stringify({ delta: { text: "本文", stop_reason: "end_turn" } });
 
   it("ツールを付けない（nativeSearch なし）", async () => {
     const fn = mockFetch([CHUNK]);
@@ -69,7 +69,7 @@ describe("callClaude native search", () => {
 
 describe("callChatGPT native search", () => {
   it("検索なしなら Chat Completions のまま", async () => {
-    const fn = mockFetch([JSON.stringify({ choices: [{ delta: { content: "あ" } }] })]);
+    const fn = mockFetch([JSON.stringify({ choices: [{ delta: { content: "あ" }, finish_reason: "stop" }] })]);
     const text = await callChatGPT("k", "gpt-5.4-mini", "sys", "user", () => {});
     expect(text).toBe("あ");
     expect(urlOf(fn)).toBe("https://api.openai.com/v1/chat/completions");
@@ -77,7 +77,7 @@ describe("callChatGPT native search", () => {
   });
 
   it("検索ありなら Responses API に切り替わり web_search が付く", async () => {
-    const fn = mockFetch([JSON.stringify({ type: "response.output_text.delta", delta: "い" })]);
+    const fn = mockFetch([JSON.stringify({ type: "response.output_text.delta", delta: "い" }), JSON.stringify({ type: "response.completed" })]);
     const text = await callChatGPT("k", "gpt-5.4-mini", "sys", "user", () => {}, undefined, true, { maxTokens: 3000 });
     expect(text).toBe("い");
     expect(urlOf(fn)).toBe("https://api.openai.com/v1/responses");
@@ -91,7 +91,7 @@ describe("callChatGPT native search", () => {
 });
 
 describe("callGemini native search", () => {
-  const CHUNK = JSON.stringify({ candidates: [{ content: { parts: [{ text: "う" }] } }] });
+  const CHUNK = JSON.stringify({ candidates: [{ content: { parts: [{ text: "う" }] }, finishReason: "STOP" }] });
 
   it("検索なしならツールなし", async () => {
     const fn = mockFetch([CHUNK]);
