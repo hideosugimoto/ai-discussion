@@ -1,3 +1,5 @@
+import { createPortalSession, hasLiveSubscription } from "../_lib_stripe.js";
+
 // Create Stripe Checkout session for premium / plus subscription
 export async function onRequestPost(context) {
   const { env, data, request } = context;
@@ -76,6 +78,25 @@ export async function onRequestPost(context) {
     )
       .bind(customerId, user.sub)
       .run();
+  } else {
+    // Checkout always creates another subscription. If one is still open (a
+    // payment being retried, for instance), settle that one in the portal
+    // instead of billing the customer twice.
+    try {
+      if (await hasLiveSubscription(env, customerId)) {
+        const { url } = await createPortalSession(env, customerId, origin);
+        return new Response(JSON.stringify({ url }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+    } catch (e) {
+      console.error("[billing] could not check existing subscriptions:", e?.message || e);
+      return new Response(
+        JSON.stringify({ error: "Failed to check existing subscription" }),
+        { status: 502, headers: { "Content-Type": "application/json" } }
+      );
+    }
   }
 
   // Create Checkout session
