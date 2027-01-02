@@ -2,6 +2,7 @@
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
 import { refundPreDebit, settlementFor } from "../_lib_predebit.js";
+import { countMonthlySearches } from "../_lib_search_quota.js";
 import { applyUsageEvent, completeUsage, emptyUsage, usageCeiling, usageCostMicro } from "../_lib_stream_usage.js";
 import {
   MODEL_PRICING,
@@ -136,12 +137,12 @@ async function preDebitUsage(db, userId, model, estimatedMicro) {
 }
 
 // Insert analytics log (non-blocking, best-effort)
-async function insertRequestLog(db, userId, sessionId, turnNumber, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens, cacheReadTokens) {
+async function insertRequestLog(db, userId, sessionId, turnNumber, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens, cacheReadTokens, searchRequests) {
   try {
     await db.prepare(
-      `INSERT INTO llm_request_log (user_id, session_id, turn_number, model, provider, input_tokens, output_tokens, latency_ms, cache_creation_input_tokens, cache_read_input_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(userId, sessionId || null, turnNumber || null, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens || 0, cacheReadTokens || 0).run();
+      `INSERT INTO llm_request_log (user_id, session_id, turn_number, model, provider, input_tokens, output_tokens, latency_ms, cache_creation_input_tokens, cache_read_input_tokens, search_requests)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(userId, sessionId || null, turnNumber || null, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens || 0, cacheReadTokens || 0, searchRequests || 0).run();
   } catch {
     // Best-effort: don't fail the request if logging fails
   }
@@ -515,14 +516,17 @@ export async function onRequestPost(context) {
       const billed = completeUsage(usage, { promptChars: body.system.length + userChars, nativeSearch, ceiling });
       // The analytics log below keeps what was reported, not the billed bound.
       const { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } = usage;
-      if (settlementFor({ usage, forwardedBytes, clientGone }) === "refund") {
+      const refunded = settlementFor({ usage, forwardedBytes, clientGone }) === "refund";
+      const searches = nativeSearch && !refunded ? billed.searchCount : 0;
+      if (refunded) {
         await refundPreDebit(env.DB, { rowId: preDebitRowId, userId, estimatedMicro });
       } else {
-        await reconcileUsage(env.DB, preDebitRowId, billed.inputTokens, billed.outputTokens, usageCostMicro(model, billed, nativeSearch), estimatedMicro);
+        const priorSearches = searches > 0 && provider === "google" ? await countMonthlySearches(env.DB, "gemini-grounding") : 0;
+        await reconcileUsage(env.DB, preDebitRowId, billed.inputTokens, billed.outputTokens, usageCostMicro(model, billed, nativeSearch, priorSearches), estimatedMicro);
       }
 
       // Analytics log (best-effort)
-      await insertRequestLog(env.DB, userId, sessionId, turnNumber, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens, cacheReadTokens);
+      await insertRequestLog(env.DB, userId, sessionId, turnNumber, model, provider, inputTokens, outputTokens, latencyMs, cacheCreationTokens, cacheReadTokens, searches);
     })()
   );
 

@@ -133,15 +133,16 @@ export function usageCeiling({ outputTokens, nativeSearch, maxUses, fetchTokens 
 }
 
 // Anthropic's input_tokens excludes cache tokens, so those are billed on top.
-// OpenAI/Gemini already fold cached tokens into their counts. priorCount=0 keeps
-// Gemini inside its monthly free search tier (pre-launch single-user assumption).
-export function usageCostMicro(model, usage, nativeSearch) {
+// OpenAI/Gemini already fold cached tokens into their counts. `priorSearches` is
+// how much of the provider's monthly free search tier is already used
+// (_lib_search_quota.js); only Gemini has one.
+export function usageCostMicro(model, usage, nativeSearch, priorSearches = 0) {
   const provider = detectProvider(model);
   const cache = provider === "anthropic"
     ? calcAnthropicCacheCostMicro(model, usage.cacheCreationTokens, usage.cacheReadTokens)
     : 0;
-  const search = nativeSearch
-    ? usage.searchCount * calcSearchCostMicro(nativeSearchPricingKey(provider), 0)
-    : 0;
+  const searches = nativeSearch ? usage.searchCount : 0;
+  const search = Array.from({ length: searches }, (_, i) =>
+    calcSearchCostMicro(nativeSearchPricingKey(provider), priorSearches + i)).reduce((a, b) => a + b, 0);
   return calcCostMicro(model, usage.inputTokens, usage.outputTokens) + cache + search;
 }
