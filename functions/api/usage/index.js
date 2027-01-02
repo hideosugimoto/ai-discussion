@@ -1,5 +1,6 @@
-// Usage query API - returns current month's usage and remaining credit
+// Usage query API - returns the current billing period's usage and remaining credit
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
+import { getBillingPeriod, periodBinds, PERIOD_WHERE } from "../_lib_period.js";
 import { sumByModel } from "../_lib_usage.js";
 import { maybePruneRequestLog } from "../_lib_retention.js";
 
@@ -25,7 +26,7 @@ export async function onRequestGet(context) {
     .first();
   const currentPlan = dbUser?.plan || "free";
 
-  const yearMonth = new Date().toISOString().slice(0, 7);
+  const period = await getBillingPeriod(env.DB, user.sub);
   const { base: baseLimitMicro, credits: creditsMicro, effective: limitMicro } =
     await getEffectiveLimitMicro(env.DB, env, user.sub, currentPlan);
   const limitUSD = limitMicro / 1_000_000;
@@ -35,9 +36,9 @@ export async function onRequestGet(context) {
   // usage_monthly rows under the same WHERE, so asking twice doubled the rows
   // read for a number we can just add up.
   const byModel = await env.DB.prepare(
-    "SELECT model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cost_micro) as cost_micro, COUNT(*) as requests FROM usage_monthly WHERE user_id = ? AND year_month = ? GROUP BY model"
+    `SELECT model, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, SUM(cost_micro) as cost_micro, COUNT(*) as requests FROM usage_monthly WHERE ${PERIOD_WHERE} GROUP BY model`
   )
-    .bind(user.sub, yearMonth)
+    .bind(...periodBinds(user.sub, period))
     .all();
 
   const monthly = sumByModel(byModel?.results);
@@ -57,7 +58,8 @@ export async function onRequestGet(context) {
   return new Response(
     JSON.stringify({
       plan: currentPlan,
-      yearMonth,
+      period_start: `${period.start.replace(" ", "T")}Z`,
+      period_end: `${period.end.replace(" ", "T")}Z`,
       limit_usd: limitUSD,
       base_limit_usd: baseLimitMicro / 1_000_000,
       credits_usd: creditsMicro / 1_000_000,

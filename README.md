@@ -93,6 +93,10 @@ npx wrangler d1 execute ai-discussion-db --file=functions/schema-v4.sql
 npx wrangler d1 execute ai-discussion-db --file=functions/schema-v5.sql
 npx wrangler d1 execute ai-discussion-db --file=functions/schema-v6.sql
 npx wrangler d1 execute ai-discussion-db --file=functions/schema-v7.sql
+npx wrangler d1 execute ai-discussion-db --file=functions/schema-v8.sql
+npx wrangler d1 execute ai-discussion-db --file=functions/schema-v9.sql
+npx wrangler d1 execute ai-discussion-db --file=functions/schema-v10.sql
+npx wrangler d1 execute ai-discussion-db --file=functions/schema-v11.sql
 
 # KVネームスペース作成
 npx wrangler kv namespace create KV
@@ -195,10 +199,10 @@ npx wrangler pages deploy dist --project-name ai-discussion
 ### Premium / Plus 限定
 - APIキー不要（サーバー側プロキシ）
 - Google OAuth認証
-- 月次使用量ダッシュボード（使用率%表示）
+- 月次使用量ダッシュボード（使用率%表示。加入日から1か月ごとにリセット）
 - LLMリクエストログ収集（トークン数・レイテンシ）
 - クラウド同期・全文検索・共有リンク
-- 追加クレジット購入（500円/回、購入月末まで有効）
+- 追加クレジット購入（500円/回、次のリセットまで有効）
 
 ## 開発
 
