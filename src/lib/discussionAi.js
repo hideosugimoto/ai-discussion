@@ -1,7 +1,7 @@
 // 議論まわりのAI呼び出し（React に依存しない部分）。
 import { callClaude, callChatGPT, callGemini } from "../api";
 import { callProxyClaude, callProxyChatGPT, callProxyGemini } from "../apiProxy";
-import { SUMMARY_MODEL } from "../models.config";
+import { SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
 import { shouldSummarize } from "./fileParser";
 import { buildCombinedSummaryInput, buildCritiqueInput, buildVerdictInput } from "./analysisPrompts";
 import { sanitizeCritique, sanitizeRolling, sanitizeVerdict } from "./discussionRecord";
@@ -53,10 +53,11 @@ function buildAttachmentSummaryUser(name, text) {
 }
 
 export async function callGPTMini(apiKey, authToken, viaProxy, sys, user, sessionId, turnNumber) {
+  const opts = { maxTokens: SUMMARY_MAX_TOKENS };
   if (viaProxy && authToken) {
-    return await callProxyChatGPT(authToken, SUMMARY_MODEL, sys, user, () => {}, undefined, sessionId, turnNumber);
+    return await callProxyChatGPT(authToken, SUMMARY_MODEL, sys, user, () => {}, undefined, sessionId, turnNumber, false, opts);
   }
-  return await callChatGPT(apiKey, SUMMARY_MODEL, sys, user, () => {});
+  return await callChatGPT(apiKey, SUMMARY_MODEL, sys, user, () => {}, undefined, false, opts);
 }
 
 // Returns a new attachments array with `summary` filled in on any items that

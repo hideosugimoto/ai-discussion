@@ -1,6 +1,6 @@
-import { VALIDATION_MODELS, ANTHROPIC_EFFORT } from "./models.config";
+import { VALIDATION_MODELS, ANTHROPIC_EFFORT, outputCeiling } from "./models.config";
 import { RESEARCH_CONFIG } from "./constants";
-import { extractChatGPTChunk } from "./apiProxy";
+import { streamAI } from "./lib/aiStream";
 
 // Native (per-AI) web search on the own-key path.
 //
@@ -12,29 +12,6 @@ import { extractChatGPTChunk } from "./apiProxy";
 // max_content_tokens is the deterministic lever we want instead.
 const ANTHROPIC_SEARCH_TOOL = "web_search_20250305";
 const ANTHROPIC_FETCH_TOOL = "web_fetch_20250910";
-
-// ── SSE helper ────────────────────────────────────────────────
-
-async function readSSE(res, onChunk, signal) {
-  const reader  = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    if (signal?.aborted) { reader.cancel(); return; }
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        const data = line.slice(6).trim();
-        if (data && data !== "[DONE]") onChunk(data);
-      }
-    }
-  }
-}
 
 // ── Claude ────────────────────────────────────────────────────
 
@@ -90,7 +67,7 @@ export async function callClaude(apiKey, model, sys, user, onChunk, signal, user
     messages: buildClaudeUserMessages(user, userParts),
     ...(tools ? { tools } : {}),
   };
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  return streamAI("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -99,23 +76,7 @@ export async function callClaude(apiKey, model, sys, user, onChunk, signal, user
       "anthropic-dangerous-direct-browser-access": "true",
     },
     body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw new Error(e?.error?.message || `Claude: ${res.status}`);
-  }
-  let full = "";
-  await readSSE(res, (data) => {
-    try {
-      const json = JSON.parse(data);
-      const chunk = json?.delta?.text ?? "";
-      if (chunk) { full += chunk; onChunk(chunk); }
-    } catch (e) {
-      if (process.env.NODE_ENV !== "production") console.warn("Claude SSE parse error:", e.message);
-    }
-  }, signal);
-  return full;
+  }, { signal, onChunk, label: "Claude" });
 }
 
 export async function validateClaude(apiKey) {
@@ -143,15 +104,15 @@ export async function validateClaude(apiKey) {
 
 // OpenAI native search needs the Responses API — web_search is not available on
 // Chat Completions. Streaming emits response.output_text.delta events, so the
-// chunk shape differs; extractChatGPTChunk handles both.
+// chunk shape differs; lib/aiStream.js handles both.
 async function callChatGPTResponses(apiKey, model, sys, user, onChunk, signal, opts) {
-  const res = await fetch("https://api.openai.com/v1/responses", {
+  return streamAI("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
     body: JSON.stringify({
       model,
       stream: true,
-      max_output_tokens: Math.max(opts?.maxTokens || 0, 8192),
+      max_output_tokens: outputCeiling(opts?.maxTokens),
       // "low" still reasons over search results; medium (the default) makes the
       // hidden reasoning tokens dominate the bill on short turns.
       reasoning: { effort: "low" },
@@ -159,51 +120,22 @@ async function callChatGPTResponses(apiKey, model, sys, user, onChunk, signal, o
       input: user,
       tools: [{ type: "web_search" }],
     }),
-    signal,
-  });
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw new Error(e?.error?.message || `OpenAI: ${res.status}`);
-  }
-  let full = "";
-  await readSSE(res, (data) => {
-    try {
-      const chunk = extractChatGPTChunk(JSON.parse(data));
-      if (chunk) { full += chunk; onChunk(chunk); }
-    } catch (e) {
-      if (process.env.NODE_ENV !== "production") console.warn("ChatGPT SSE parse error:", e.message);
-    }
-  }, signal);
-  return full;
+  }, { signal, onChunk, label: "OpenAI" });
 }
 
 export async function callChatGPT(apiKey, model, sys, user, onChunk, signal, nativeSearch, opts) {
   if (nativeSearch) return callChatGPTResponses(apiKey, model, sys, user, onChunk, signal, opts);
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  return streamAI("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model, max_completion_tokens: Math.max(opts?.maxTokens || 0, 8192), stream: true,
+      model, max_completion_tokens: outputCeiling(opts?.maxTokens), stream: true,
+      // プラン経由と同じ。既定の medium では、見えない思考が出力上限と料金を使い切る。
+      reasoning_effort: "low",
       // OpenAI auto-caches matching prompt prefixes (50% input cost reduction)
       messages: [{ role: "system", content: sys }, { role: "user", content: user }],
     }),
-    signal,
-  });
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw new Error(e?.error?.message || `OpenAI: ${res.status}`);
-  }
-  let full = "";
-  await readSSE(res, (data) => {
-    try {
-      const json  = JSON.parse(data);
-      const chunk = json?.choices?.[0]?.delta?.content ?? "";
-      if (chunk) { full += chunk; onChunk(chunk); }
-    } catch (e) {
-      if (process.env.NODE_ENV !== "production") console.warn("ChatGPT SSE parse error:", e.message);
-    }
-  }, signal);
-  return full;
+  }, { signal, onChunk, label: "OpenAI" });
 }
 
 export async function validateChatGPT(apiKey) {
@@ -227,35 +159,20 @@ export async function callGemini(apiKey, model, sys, user, onChunk, signal, nati
   const body = {
     system_instruction: { parts: [{ text: sys }] },
     contents: [{ parts: [{ text: user }] }],
-    generationConfig: { maxOutputTokens: Math.max(opts?.maxTokens || 0, 8192) },
+    generationConfig: { maxOutputTokens: outputCeiling(opts?.maxTokens), thinkingConfig: { thinkingLevel: "low" } },
   };
   // Grounding with Google Search. Gemini has no per-call use bound like the
   // other two; the model decides how many queries it needs.
   if (nativeSearch) body.tools = [{ google_search: {} }];
-  const res = await fetch(
+  return streamAI(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${apiKey}&alt=sse`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
-    }
+    },
+    { signal, onChunk, label: "Gemini" },
   );
-  if (!res.ok) {
-    const e = await res.json().catch(() => ({}));
-    throw new Error(e?.error?.message || `Gemini: ${res.status}`);
-  }
-  let full = "";
-  await readSSE(res, (data) => {
-    try {
-      const json  = JSON.parse(data);
-      const chunk = json?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-      if (chunk) { full += chunk; onChunk(chunk); }
-    } catch (e) {
-      if (process.env.NODE_ENV !== "production") console.warn("Gemini SSE parse error:", e.message);
-    }
-  }, signal);
-  return full;
 }
 
 export async function validateGemini(apiKey) {

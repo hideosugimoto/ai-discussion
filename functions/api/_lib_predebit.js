@@ -66,15 +66,15 @@ export async function refundPreDebit(db, { rowId, userId, estimatedMicro, now = 
 
 // How a finished stream should settle its pre-debit.
 //
-//   "reconcile"  usage was reported: bill the measured amount.
-//   "refund"     nothing was delivered: cancel the reservation.
-//   "keep"       bytes reached the client but no usage was parsed. Neither
-//                figure is knowable, so the estimate stands. Refunding here
-//                would make the proxy eat a cost it really incurred; keeping
-//                it over-charges at most one request, and the anomaly is
-//                visible because input/output tokens stay 0 on the row.
-export function settlementFor({ inputTokens, outputTokens, forwardedBytes }) {
-  if (inputTokens > 0 || outputTokens > 0) return "reconcile";
-  if (!forwardedBytes) return "refund";
-  return "keep";
+//   "refund"     nothing was delivered and nothing was measured: cancel the
+//                reservation.
+//   "reconcile"  anything else: bill the measured usage, or — when the stream
+//                ended before its closing usage report — the usage worked out
+//                by completeUsage() in _lib_stream_usage.js.
+//
+// A client that left before the first byte still cost us the prompt, so it is
+// billed; otherwise disconnecting early would make requests free.
+export function settlementFor({ usage, forwardedBytes, clientGone = false }) {
+  const measured = usage.inputTokens > 0 || usage.outputTokens > 0;
+  return measured || forwardedBytes > 0 || clientGone ? "reconcile" : "refund";
 }

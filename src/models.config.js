@@ -220,6 +220,17 @@ export function modeModelSummary(modeId) {
 // before any answer is written.
 export const ANTHROPIC_EFFORT = "low";
 
+// Output ceiling for OpenAI and Gemini, whose limit also covers the hidden
+// reasoning tokens — so it cannot be as tight as Claude's 1500. Every production
+// request logged up to 2027-01-02 (138 calls to these two providers) stayed
+// under 2,600 output tokens. A turn that does hit the ceiling is reported as cut
+// off (src/lib/aiStream.js), never shown as complete.
+export const OUTPUT_FLOOR_TOKENS = 4000;
+export const outputCeiling = (requested) => Math.max(requested || 0, OUTPUT_FLOOR_TOKENS);
+
+// Background jobs on SUMMARY_MODEL return JSON, which is useless when cut off.
+export const SUMMARY_MAX_TOKENS = 8192;
+
 // Cheapest model per provider, used for API key reachability checks.
 export const VALIDATION_MODELS = {
   claude:  "claude-haiku-5-5",

@@ -493,7 +493,9 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
       setReport(full);
       if (discussionIdRef.current) persist();
     } catch (e) {
-      setReport(`レポートの生成に失敗しました: ${e.message}`);
+      // 途中まで書けていれば残す。調査の成果物を、末尾が切れただけで失わない。
+      setReport(full.trim() ? `${full}\n\n---\n\n⚠ ここで途切れました: ${e.message}` : `レポートの生成に失敗しました: ${e.message}`);
+      if (full.trim() && discussionIdRef.current) persist();
     } finally {
       setReportLoading(false);
     }
