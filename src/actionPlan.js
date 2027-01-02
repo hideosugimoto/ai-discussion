@@ -1,19 +1,12 @@
-import { MODELS } from "./constants";
+import { formatInterventions, formatTranscript } from "./lib/transcript";
 
 const VALID_PRIORITIES = ["high", "medium", "low"];
 const VALID_TIMEFRAMES = ["今日", "今週", "今月", "検討中"];
 const MAX_ACTIONS = 10;
 
 export function buildActionPlanPrompt(topic, discussion, summaries) {
-  const roundTexts = discussion.map((round, i) => {
-    const msgs = round.messages
-      .map((m) => {
-        const name = MODELS.find((x) => x.id === m.modelId)?.name ?? m.modelId;
-        return `[${name}] ${m.text || "(エラー)"}`;
-      })
-      .join("\n");
-    return `【Round ${i + 1}】\n${msgs}`;
-  }).join("\n\n");
+  const interventions = formatInterventions(discussion);
+  const interventionText = interventions ? `【司会者（ユーザー）が出した指示・前提】\n${interventions}\n\n` : "";
 
   const summaryTexts = summaries
     .filter((s) => s && !s.error)
@@ -27,7 +20,7 @@ export function buildActionPlanPrompt(topic, discussion, summaries) {
     .filter(Boolean)
     .join("\n");
 
-  return `【議題】${topic}\n\n【議論内容】\n${roundTexts}\n\n${summaryTexts ? `【サマリー】\n${summaryTexts}\n\n` : ""}上記の議論を踏まえ、具体的なアクションプランをJSON形式で出力してください。`;
+  return `【議題】${topic}\n\n${interventionText}【議論内容】\n${formatTranscript(discussion)}\n\n${summaryTexts ? `【サマリー】\n${summaryTexts}\n\n` : ""}上記の議論を踏まえ、具体的なアクションプランをJSON形式で出力してください。`;
 }
 
 export function parseActionPlan(raw) {

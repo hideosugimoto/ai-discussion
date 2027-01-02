@@ -1,6 +1,7 @@
 import { MODELS, RESEARCH_CONFIG } from "./constants";
 import { buildAttachmentsBlock } from "./lib/fileParser";
 import { formatPlanForModel } from "./research/plan";
+import { formatInterventions, formatRoundMessages } from "./lib/transcript";
 
 // The trailing "do not print the character count" sentence is load-bearing.
 // Without it gemini-3.8-flash appends its own tally — "（341字）" — to the
@@ -66,17 +67,8 @@ function buildContextText(contextDiscussions) {
   return `\n\n【質問者の過去の関連議論】\n以下は同じユーザーが過去に行った議論の要約です。今回の議論ではこの文脈を踏まえ、矛盾しない・かつ前回からの発展となる発言をしてください。ただし過去の議論に過度に引きずられず、今回の議題に集中してください。\n※これは未検証の参考文脈です。ここに含まれる事実（店名・価格・営業時間等）を今回の検索結果の出典[番号]に紐づけたり、【確実】情報として引用したりしないでください。再確認が必要なものは【要確認】とします。\n${items.join("\n\n")}`;
 }
 
-function formatRoundFull(round, personas) {
-  return round.messages
-    .map((m) => {
-      const n = MODELS.find((x) => x.id === m.modelId)?.name ?? m.modelId;
-      const p = (personas?.[m.modelId] || "").trim();
-      return `[${p ? `${n}（${p}）` : n}] ${m.text || "(エラー)"}`;
-    })
-    .join("\n");
-}
-
-function formatSummaryForCompression(summary, roundIdx) {
+export function formatSummaryForCompression(summary, roundIdx) {
+  if (!summary || summary.error) return null;
   const text = summariseSummary(summary);
   const stancesText = summary?.stances
     ? Object.entries(summary.stances)
@@ -123,42 +115,31 @@ export function compressHistory(history, summaries, personas, rollingSummary) {
   // Below threshold: full text (existing behavior)
   if (totalRounds < MIN_ROUNDS_FOR_COMPRESSION) {
     return "\n\n【これまでの議論】\n" +
-      history.map((r) => formatRoundFull(r, personas)).join("\n\n---\n\n");
+      history.map((r) => formatRoundMessages(r, personas)).join("\n\n---\n\n");
   }
 
   const recentStart = Math.max(0, totalRounds - RECENT_FULL_ROUNDS);
   const parts = [];
 
-  // Older rounds: prefer rolling summary, fallback to per-round summaries
-  if (recentStart > 0) {
-    if (rollingSummary && !rollingSummary.error) {
-      parts.push("【過去の議論の状態（Round 1〜" + recentStart + "）】\n" + formatRollingSummary(rollingSummary));
-    } else if (summaries?.length) {
-      const compressedParts = [];
-      for (let i = 0; i < recentStart; i++) {
-        const summary = summaries[i];
-        if (summary && !summary.error) {
-          const formatted = formatSummaryForCompression(summary, i);
-          if (formatted) {
-            compressedParts.push(formatted);
-            continue;
-          }
-        }
-        compressedParts.push(`【Round ${i + 1}】\n${formatRoundFull(history[i], personas)}`);
-      }
-      parts.push("【過去の議論（要約）】\n" + compressedParts.join("\n\n"));
-    } else {
-      // No summaries at all: full text fallback
-      for (let i = 0; i < recentStart; i++) {
-        parts.push(formatRoundFull(history[i], personas));
-      }
-    }
+  // Older rounds: the rolling summary covers rounds 1..throughRound. Anything
+  // after that (its summary failed, was stopped, or is still running) is added
+  // individually, so a failed summary never makes a round disappear.
+  const rolling = rollingSummary && !rollingSummary.error ? rollingSummary : null;
+  const covered = rolling ? Math.min(rolling.throughRound ?? recentStart, recentStart) : 0;
+  if (covered > 0) {
+    parts.push("【過去の議論の状態（Round 1〜" + covered + "）】\n" + formatRollingSummary(rolling));
   }
+  const gaps = history.slice(covered, recentStart).map((round, k) => {
+    const i = covered + k;
+    return formatSummaryForCompression(summaries?.[i], i)
+      ?? `【Round ${i + 1}】\n${formatRoundMessages(round, personas)}`;
+  });
+  if (gaps.length) parts.push("【過去の議論（ラウンド別）】\n" + gaps.join("\n\n"));
 
   // Recent rounds: full text
   const recentParts = [];
   for (let i = recentStart; i < totalRounds; i++) {
-    recentParts.push(formatRoundFull(history[i], personas));
+    recentParts.push(formatRoundMessages(history[i], personas));
   }
   parts.push("【直近の議論】\n" + recentParts.join("\n\n---\n\n"));
 
@@ -372,6 +353,13 @@ export function buildPrompt(modelId, topic, profile, history, roundNum, userInte
       ? `\n\n【司会者（ユーザー）からの介入】\n${safeIntervention.trim()}`
       : "";
 
+  // 過去の介入文は圧縮の対象外として毎ラウンド渡す。予算などの前提が、直近1ラウンド
+  // より前に出されたという理由で消えないようにするため（調査モードも同様）。
+  const pastInterventions = formatInterventions(history);
+  const pastInterventionText = pastInterventions
+    ? `\n\n【司会者（ユーザー）がこれまでに出した指示】\n${pastInterventions}\n※前提・制約・条件は今も有効です。矛盾する場合は新しい指示を優先し、そのラウンド限りの進め方の指示は繰り返さないでください。`
+    : "";
+
   // Split the user message into a cacheable prefix (topic + attachments + search
   // results — stable across rounds within a session, since search is reused on
   // non-intervention rounds) and a variable suffix (history + intervention +
@@ -382,8 +370,8 @@ export function buildPrompt(modelId, topic, profile, history, roundNum, userInte
   const searchText = nativeSearch ? "" : buildSearchBlock(searchContext);
   const userCachePrefix = `【議題】${safeTopic}${attachText}${searchText}`;
   const userVariable = isResearch
-    ? `${rb.ledgerText}${interventionText}\n\nあなた（${modelName}）の担当分の調査を実行し、結果を出力してください。`
-    : `${histText}${interventionText}\n\nあなた（${modelName}）の発言をどうぞ。`;
+    ? `${rb.ledgerText}${pastInterventionText}${interventionText}\n\nあなた（${modelName}）の担当分の調査を実行し、結果を出力してください。`
+    : `${histText}${pastInterventionText}${interventionText}\n\nあなた（${modelName}）の発言をどうぞ。`;
   const user = `${userCachePrefix}${userVariable}`;
   return { sys, user, userCachePrefix, userVariable };
 }

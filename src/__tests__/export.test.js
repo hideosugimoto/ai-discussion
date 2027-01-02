@@ -61,6 +61,10 @@ describe("exportToMarkdown", () => {
   });
 
   it("handles error messages", () => {
+    const cut = [{ messages: [{ modelId: "claude", text: "途中まで", error: null, stopped: true }], userIntervention: "" }];
+    const partial = exportToMarkdown("t", cut, [], {});
+    expect(partial).toContain("途中まで");
+    expect(partial).toContain("途中で停止");
     const disc = [{ messages: [{ modelId: "claude", text: "", error: "API error", loading: false }], userIntervention: "" }];
     const md = exportToMarkdown("テスト", disc, []);
     expect(md).toContain("エラー: API error");

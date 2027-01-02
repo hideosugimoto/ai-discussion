@@ -163,11 +163,9 @@ export function exportToMarkdown(topic, discussion, summaries, personas, verdict
       const icon = model?.icon ?? "?";
       const persona = personas?.[msg.modelId];
       lines.push(`### ${icon} ${name}${persona ? `（${sanitize(persona)}）` : ""}`);
-      if (msg.error) {
-        lines.push(`*エラー: ${sanitize(msg.error)}*`);
-      } else {
-        lines.push(sanitize(msg.text));
-      }
+      if (msg.text) lines.push(sanitize(msg.text));
+      if (msg.error) lines.push(`*エラー: ${sanitize(msg.error)}*`);
+      else if (msg.stopped) lines.push(`*（途中で停止した発言です）*`);
       lines.push("");
     });
 
@@ -227,9 +225,11 @@ export function exportToHtml(topic, discussion, summaries, personas, verdict, ac
       const name = model?.name ?? msg.modelId;
       const icon = model?.icon ?? "?";
       const color = AI_COLORS_STATIC[msg.modelId] || "#666";
-      const content = msg.error
-        ? `<span style="color:#b91c1c">⚠ ${sanitizeHtml(msg.error)}</span>`
-        : `<div class="md-body">${renderMarkdownHtml(msg.text)}</div>`;
+      const content = [
+        msg.text ? `<div class="md-body">${renderMarkdownHtml(msg.text)}</div>` : "",
+        msg.error ? `<span style="color:#b91c1c">⚠ ${sanitizeHtml(msg.error)}</span>` : "",
+        msg.stopped && !msg.error ? `<span style="color:#888">（途中で停止した発言です）</span>` : "",
+      ].join("");
       const persona = personas?.[msg.modelId];
       const displayName = persona ? `${name}（${sanitizeHtml(persona)}）` : name;
       return `<div style="border-left:3px solid ${color};padding:12px 16px;margin-bottom:12px;background:#fafafa;border-radius:0 8px 8px 0">

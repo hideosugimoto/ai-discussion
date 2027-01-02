@@ -133,7 +133,7 @@ export default function App() {
           research,
           verdict, verdictLoading, handleGenerateVerdict,
           bottomRef,
-          handleStart: startDiscussion, handleNextRound, handleStop, handleReset,
+          handleStart: startDiscussion, handleNextRound, handleRetryMessages, handleStop, handleReset,
           handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory } = disc;
 
   // The "現在の到達点" card draws on the cumulative rolling summary when live;
@@ -308,6 +308,7 @@ export default function App() {
       "・議論の憲法（価値観）\n" +
       "・司会者として書いた介入文\n" +
       "・APIキー\n\n" +
+      "※AIの発言やサマリーが介入文・プロフィール等の内容に触れている場合、その部分は公開されます。\n\n" +
       "URLを知っている人だけがアクセスできます（検索エンジンには載りません）。\n" +
       "共有しますか？";
     if (!window.confirm(confirmMsg)) return;
@@ -334,7 +335,8 @@ export default function App() {
   };
 
   const cm = MODE_MODELS[mode];
-  const latestSummary = summaries[summaries.length - 1] ?? null;
+  // 停止したラウンドには要約が無いので、要約がある最後のラウンドを出す。
+  const latestSummaryIdx = summaries.reduce((found, s, i) => (s !== undefined ? i : found), -1);
 
   const { startCheckout, startCreditPurchase } = useBilling({
     token: auth.token, isPremium: auth.isPremium, fetchUsage,
@@ -690,7 +692,7 @@ export default function App() {
           <div className={sidePanel ? "app-main" : ""}>
             {discussion.map((round, i) => (
               <div key={i}>
-                <RoundSection round={round} roundNum={i+1} isLatest={i===discussion.length-1} personas={personas} summary={summaries[i]} />
+                <RoundSection round={round} roundNum={i+1} isLatest={i===discussion.length-1} personas={personas} summary={summaries[i]} onRetry={!running && i===discussion.length-1 ? handleRetryMessages : undefined} />
                 {/* 調査モードは要約を生成せず summaries[i] が null のまま積まれる。弾かないと RoundSummary がスケルトンを永久に描く（実機で発覚）。代わりを担うのは調査台帳パネル */}
                 {!sidePanel && discussionMode !== "research" && summaries[i] !== undefined && !round.isConclusion && (
                   <SummaryPanel
@@ -769,15 +771,15 @@ export default function App() {
             <div ref={bottomRef} />
           </div>
 
-          {sidePanel && discussionMode !== "research" && latestSummary !== undefined && (
+          {sidePanel && discussionMode !== "research" && latestSummaryIdx >= 0 && (
             <SummaryPanel
-              summary={latestSummary}
-              roundNum={discussion.length}
+              summary={summaries[latestSummaryIdx]}
+              roundNum={latestSummaryIdx + 1}
               onScrollToMessage={handleScrollToMessage}
               sidePanel={true}
               onToggleSidePanel={() => setSidePanel(false)}
-              detailedAnalysis={detailedAnalyses[discussion.length - 1]}
-              onRequestDetailed={() => runDetailedAnalysis(discussion.length - 1)}
+              detailedAnalysis={detailedAnalyses[latestSummaryIdx]}
+              onRequestDetailed={() => runDetailedAnalysis(latestSummaryIdx)}
             />
           )}
         </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { loadHistory, deleteDiscussion } from "../history";
+import { buildDataJson, recordFromDataJson } from "../lib/discussionRecord";
 import HelpHint from "./HelpHint";
 
 function timeAgo(isoStr) {
@@ -176,20 +177,10 @@ export default function HistoryPanel({
     try {
       const full = await cloudHistory.fetchOne(item.id);
       if (!full) return;
-      const parsed = JSON.parse(full.dataJson);
       onLoad({
+        ...recordFromDataJson(full.dataJson),
         id: full.id,
         topic: full.topic,
-        discussion: parsed.discussion || [],
-        summaries: parsed.summaries || [],
-        mode: parsed.mode || "best",
-        discussionMode: parsed.discussionMode || "standard",
-        conclusionTarget: parsed.conclusionTarget || "claude",
-        personas: parsed.personas || { claude:"", chatgpt:"", gemini:"" },
-        // 調査モードの計画とレポート。落とすとクラウド復元した調査が担当分けを
-        // やり直し（＝同じ対象を再調査）、レポートも消える。
-        researchPlan: parsed.researchPlan || null,
-        researchReport: typeof parsed.researchReport === "string" ? parsed.researchReport : "",
         roundCount: full.roundCount,
         createdAt: full.createdAt,
       });
@@ -235,14 +226,7 @@ export default function HistoryPanel({
       const items = history.map((h) => ({
         clientId: h.id,
         topic: h.topic,
-        data_json: JSON.stringify({
-          discussion: h.discussion,
-          summaries: h.summaries,
-          mode: h.mode,
-          discussionMode: h.discussionMode,
-          personas: h.personas,
-          conclusionTarget: h.conclusionTarget,
-        }),
+        data_json: buildDataJson(h),
         tags: [],
       }));
 
