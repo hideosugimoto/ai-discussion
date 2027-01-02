@@ -12,6 +12,7 @@ import {
   generateDetailedAnalysis, generateFinalVerdict, generateSearchQueries, generateVerdictCritique,
 } from "../lib/discussionAi";
 import { buildDataJson, sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "../lib/discussionRecord";
+import { canCreateSummary, summaryStatus } from "../lib/summaryStatus";
 import { hasText, isIncomplete, settleRound } from "../lib/transcript";
 import useSyncedState from "./useSyncedState";
 import actionPlanPromptText from "../prompts/action-plan.txt?raw";
@@ -147,6 +148,13 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
       setSummaries((s) => replaceAt(s, roundNum - 1, SUMMARY_FAILED));
     }
     persist();
+  };
+
+  // 停止・失敗・再読み込みで要約が無いラウンドの要約を、後から作る。
+  const canSummarize = !!keys.chatgpt || isPremium;
+  const handleCreateSummary = (roundIdx) => {
+    const status = summaryStatus(discussionRef.current[roundIdx], summariesRef.current[roundIdx]);
+    if (canCreateSummary(status)) runSummary(roundIdx + 1);
   };
 
   // 発言を差し替えるラウンドの要約を無効にする。
@@ -610,5 +618,6 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     bottomRef,
     handleStart, handleNextRound, handleRetryMessages, handleStop, handleReset,
     handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory,
+    canSummarize, handleCreateSummary,
   };
 }

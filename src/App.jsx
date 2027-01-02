@@ -31,6 +31,8 @@ import AuthBar from "./components/AuthBar";
 import FileAttachment from "./components/FileAttachment";
 import { useHelp } from "./hooks/useHelp.jsx";
 import { pts } from "./lib/consensus";
+import { canCreateSummary, summaryStatus } from "./lib/summaryStatus";
+import MissingSummary from "./components/MissingSummary";
 import { drawConsensusImage, downloadCanvasPng } from "./lib/shareImage";
 
 const SummaryPanel = lazy(() => import("./components/SummaryPanel"));
@@ -134,12 +136,13 @@ export default function App() {
           verdict, verdictLoading, handleGenerateVerdict,
           bottomRef,
           handleStart: startDiscussion, handleNextRound, handleRetryMessages, handleStop, handleReset,
-          handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory } = disc;
+          handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory,
+          canSummarize, handleCreateSummary } = disc;
 
   // The "現在の到達点" card draws on the cumulative rolling summary when live;
   // for history-loaded discussions (no rolling) it falls back to the latest
   // per-round summary, whose stances/agreements approximate the current state.
-  const consensusSummary = rollingSummary || [...summaries].reverse().find(Boolean) || null;
+  const consensusSummary = rollingSummary || [...summaries].reverse().find((s) => s && !s.error) || null;
 
   const crypto = useCryptoBackup({
     keys, profile, saveKeys,
@@ -335,8 +338,10 @@ export default function App() {
   };
 
   const cm = MODE_MODELS[mode];
-  // 停止したラウンドには要約が無いので、要約がある最後のラウンドを出す。
-  const latestSummaryIdx = summaries.reduce((found, s, i) => (s !== undefined ? i : found), -1);
+  const summaryStatuses = discussion.map((round, i) => summaryStatus(round, summaries[i]));
+  const hasSummaryPanel = (status) => status === "ready" || status === "loading";
+  // 停止・失敗したラウンドには要約が無いので、要約がある最後のラウンドを出す。
+  const latestSummaryIdx = summaryStatuses.reduce((found, s, i) => (hasSummaryPanel(s) ? i : found), -1);
 
   const { startCheckout, startCreditPurchase } = useBilling({
     token: auth.token, isPremium: auth.isPremium, fetchUsage,
@@ -694,7 +699,7 @@ export default function App() {
               <div key={i}>
                 <RoundSection round={round} roundNum={i+1} isLatest={i===discussion.length-1} personas={personas} summary={summaries[i]} onRetry={!running && i===discussion.length-1 ? handleRetryMessages : undefined} />
                 {/* 調査モードは要約を生成せず summaries[i] が null のまま積まれる。弾かないと RoundSummary がスケルトンを永久に描く（実機で発覚）。代わりを担うのは調査台帳パネル */}
-                {!sidePanel && discussionMode !== "research" && summaries[i] !== undefined && !round.isConclusion && (
+                {!sidePanel && discussionMode !== "research" && hasSummaryPanel(summaryStatuses[i]) && (
                   <SummaryPanel
                     summary={summaries[i]}
                     roundNum={i+1}
@@ -704,6 +709,9 @@ export default function App() {
                     detailedAnalysis={detailedAnalyses[i]}
                     onRequestDetailed={() => runDetailedAnalysis(i)}
                   />
+                )}
+                {canSummarize && discussionMode !== "research" && canCreateSummary(summaryStatuses[i]) && (
+                  <MissingSummary status={summaryStatuses[i]} roundNum={i+1} onCreate={() => handleCreateSummary(i)} />
                 )}
               </div>
             ))}
