@@ -19,6 +19,7 @@ import useSyncedState from "./useSyncedState";
 import actionPlanPromptText from "../prompts/action-plan.txt?raw";
 import researchPlanPromptText from "../prompts/research-plan.txt?raw";
 import researchReportPromptText from "../prompts/research-report.txt?raw";
+import { restoreSummaries } from "../lib/roundSummary";
 
 const SUMMARY_FAILED = { agreements: [], disagreements: [], unresolved: [], positionChanges: [], error: true };
 
@@ -613,15 +614,17 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
   const loadFromHistory = (item, setTopic, setDiscussionMode, setPersonas, setConclusionTarget, setAttachments) => {
     if (!item?.topic || !Array.isArray(item.discussion)) return;
     setTopic(item.topic.slice(0, 2000));
-    const rounds = item.discussion.map(settleRound).map((r) => ({
+    const restored = restoreSummaries(item.summaries);
+    const rounds = item.discussion.map(settleRound).map((r, i) => ({
       ...r,
+      // 種別の記録が無い古い調査ラウンドを、サマリーの作り忘れと見分ける。
+      ...(!r.discussionMode && !r.isConclusion && !restored[i] && item.discussionMode === "research" ? { discussionMode: "research" } : {}),
       messages: r.messages.map(withSafeSources),
       searchSources: sanitizeSources(r.searchSources),
     }));
     beginSession();
     setDiscussion(rounds);
-    // null は「要約を生成中」の印。復元した議論で続きが届くことはないので外す。
-    setSummaries((Array.isArray(item.summaries) ? item.summaries : []).map((s) => s ?? undefined));
+    setSummaries(restored);
     setDetailedAnalyses([]);
     setRollingSummary(sanitizeRolling(item.rollingSummary, rounds.length));
     lastSearchSourcesRef.current = [...rounds].reverse().find((r) => r.searchSources.length)?.searchSources ?? [];

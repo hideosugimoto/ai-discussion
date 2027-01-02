@@ -3,6 +3,7 @@ import { callClaude, callChatGPT, callGemini } from "../api";
 import { callProxyClaude, callProxyChatGPT, callProxyGemini } from "../apiProxy";
 import { CRITIC_MODEL, SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
 import { normalizeAgreements } from "./agreements";
+import { cleanRoundSummary, isEmptySummary } from "./roundSummary";
 import { sourceFields } from "./sources";
 import { createAliases, restoreNames } from "./anonymize";
 import { shouldSummarize } from "./fileParser";
@@ -137,11 +138,16 @@ export async function generateSearchQueries(apiKey, authToken, viaProxy, topic, 
 // Returns { round, rolling } with the same shapes the callers already expect.
 export async function generateCombinedSummary(apiKey, authToken, viaProxy, { topic, rounds, personas, base, summaries }, sessionId) {
   const userMsg = buildCombinedSummaryInput({ topic, rounds, personas, base, summaries });
+  const speakers = rounds.at(-1).messages.filter(hasText).map((m) => m.modelId);
 
   const tryOnce = async () => {
     const text = await callGPTMini(apiKey, authToken, viaProxy, combinedSummaryPromptText, userMsg, sessionId, rounds.length);
     const cleaned = text.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
-    return JSON.parse(cleaned);
+    const result = JSON.parse(cleaned);
+    const round = cleanRoundSummary(result?.round, speakers);
+    // 中身の無い返答は失敗として扱う。空の枠だけを出さず、作り直せるようにする。
+    if (isEmptySummary(round)) throw new Error("Empty summary");
+    return { round, rolling: result.rolling };
   };
 
   let parsed;
@@ -150,21 +156,10 @@ export async function generateCombinedSummary(apiKey, authToken, viaProxy, { top
   } catch {
     parsed = await tryOnce();
   }
-  if (!parsed || typeof parsed !== "object") throw new Error("Invalid summary format");
 
-  const arr = (v) => (Array.isArray(v) ? v : []);
-  const obj = (v) => (v && typeof v === "object" ? v : {});
-  const r = obj(parsed.round);
-  const ro = obj(parsed.rolling);
-  const speakers = rounds.at(-1).messages.filter(hasText).map((m) => m.modelId);
+  const ro = parsed.rolling && typeof parsed.rolling === "object" ? parsed.rolling : {};
   return {
-    round: {
-      agreements: normalizeAgreements(r.agreements, speakers),
-      disagreements: arr(r.disagreements),
-      unresolved: arr(r.unresolved),
-      positionChanges: arr(r.positionChanges),
-      stances: obj(r.stances),
-    },
+    round: parsed.round,
     // どこまで反映したかを必ず持たせる。次の要約が失敗しても、未反映のラウンドを
     // 個別に補えるようにするため。
     rolling: sanitizeRolling({ ...ro, agreements: normalizeAgreements(ro.agreements), throughRound: rounds.length }, rounds.length),

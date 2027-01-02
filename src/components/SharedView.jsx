@@ -3,6 +3,7 @@ import { fetchSharedDiscussion } from "../hooks/useShare";
 import RoundSection from "./RoundSection";
 import RoundSummary from "./RoundSummary";
 import ConsensusCard from "./ConsensusCard";
+import { restoreSummaries } from "../lib/roundSummary";
 
 export default function SharedView({ shareId, onExit }) {
   const [loading, setLoading] = useState(true);
@@ -29,7 +30,7 @@ export default function SharedView({ shareId, onExit }) {
             viewCount: d.viewCount,
             createdAt: d.createdAt,
             discussion: Array.isArray(parsed.discussion) ? parsed.discussion : [],
-            summaries: Array.isArray(parsed.summaries) ? parsed.summaries : [],
+            summaries: restoreSummaries(parsed.summaries),
           });
         } catch {
           setError("データの解析に失敗しました");

@@ -354,6 +354,10 @@ export default function App() {
   };
 
   const cm = MODE_MODELS[mode];
+  // 表示は「実行したラウンド」の種別で決める。discussionMode は次のラウンドの選択なので、
+  // それで決めると「調査」を選んだだけで、それまでのサマリーや裁定が消えてしまう。
+  const isResearch = (round) => round.discussionMode === "research";
+  const hasDebate = discussion.some((round) => !isResearch(round));
   const summaryStatuses = discussion.map((round, i) => summaryStatus(round, summaries[i]));
   const hasSummaryPanel = (status) => status === "ready" || status === "loading";
   // 停止・失敗したラウンドには要約が無いので、要約がある最後のラウンドを出す。
@@ -702,7 +706,7 @@ export default function App() {
         )}
 
         {/* 現在の到達点（結論ファースト）: 議論本文の上に常時表示 */}
-        {started && discussionMode !== "research" && discussion.length > 0 && consensusSummary && (
+        {started && hasDebate && consensusSummary && (
           <ConsensusCard
             summary={consensusSummary}
             summaries={summaries}
@@ -715,14 +719,14 @@ export default function App() {
 
         {/* 調査モード: 台帳と最終レポート。議論用の合意カード・最終ジャッジは
             調査では意味を持たないので、この2つと入れ替える。 */}
-        {started && discussionMode === "research" && (
+        {started && (discussionMode === "research" || discussion.some(isResearch)) && (
           <ResearchPanel research={research} running={running} helpMode={help.helpMode} />
         )}
 
         <AutoRunStatus status={started ? autoStatus : null} />
 
         {/* 最終ジャッジ（検証付き単一結論）: 議論が1ラウンド以上・停止中に提供 */}
-        {started && discussionMode !== "research" && discussion.length > 0 && !running && (
+        {started && hasDebate && !running && (
           <FinalVerdict verdict={verdict} loading={verdictLoading} onGenerate={handleGenerateVerdict} onSaveImage={handleSaveVerdictImage} />
         )}
 
@@ -732,8 +736,8 @@ export default function App() {
             {discussion.map((round, i) => (
               <div key={i}>
                 <RoundSection round={round} roundNum={i+1} isLatest={i===discussion.length-1} personas={personas} summary={summaries[i]} onRetry={!running && i===discussion.length-1 ? handleRetryMessages : undefined} />
-                {/* 調査モードは要約を生成せず summaries[i] が null のまま積まれる。弾かないと RoundSummary がスケルトンを永久に描く（実機で発覚）。代わりを担うのは調査台帳パネル */}
-                {!sidePanel && discussionMode !== "research" && hasSummaryPanel(summaryStatuses[i]) && (
+                {/* 調査ラウンドは要約を作らない（summaryStatus が "none" を返す）。代わりを担うのは調査台帳パネル */}
+                {!sidePanel && hasSummaryPanel(summaryStatuses[i]) && (
                   <SummaryPanel
                     summary={summaries[i]}
                     roundNum={i+1}
@@ -744,7 +748,7 @@ export default function App() {
                     onRequestDetailed={() => runDetailedAnalysis(i)}
                   />
                 )}
-                {canSummarize && discussionMode !== "research" && canCreateSummary(summaryStatuses[i]) && (
+                {canSummarize && canCreateSummary(summaryStatuses[i]) && (
                   <MissingSummary status={summaryStatuses[i]} roundNum={i+1} onCreate={() => handleCreateSummary(i)} />
                 )}
               </div>
@@ -806,14 +810,14 @@ export default function App() {
               </div>
             )}
 
-            {!running && discussionMode !== "research" && discussion.length > 0 && (
+            {!running && hasDebate && (
               <ActionPlanView plan={actionPlan} loading={actionPlanLoading} onGenerate={handleGenerateActionPlan} />
             )}
 
             <div ref={bottomRef} />
           </div>
 
-          {sidePanel && discussionMode !== "research" && latestSummaryIdx >= 0 && (
+          {sidePanel && latestSummaryIdx >= 0 && (
             <SummaryPanel
               summary={summaries[latestSummaryIdx]}
               roundNum={latestSummaryIdx + 1}
