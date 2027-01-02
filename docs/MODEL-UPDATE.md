@@ -117,6 +117,9 @@ third-party action は SHA 固定にしている。タグは動くので、`@v1`
    書かず、その事実をコメントに残す**（安い値だけ入れると期日後に過小計上＝赤字）
 3. Anthropic のキャッシュ読み出し倍率は**モデル別**（`anthropicCacheReadMultiplier`）。
    固定値にすると調査モードの計上が倍になり、有料ユーザーの上限を削る
+   OpenAI は GPT-5.6 以降、キャッシュ**書き込み**が1.25倍（`cache_write_tokens`）。入力の
+   合計に含まれるので割増の0.25倍だけを足す（`calcOpenAICacheWriteMicro`）。新しい世代で
+   倍率が変わっていないかを公式の prompt caching のページで確認する
 4. `npm run sync:models` → `npm test`。表示ドリフトテストが LP・README・UI に残った
    旧モデル名を検出する。続けて `node scripts/check-models.mjs` で未登録 0 件を確認
 5. **検出器の 0 件・Issue 無しを「新モデルなし」の根拠にしない。** `check-models.mjs` は

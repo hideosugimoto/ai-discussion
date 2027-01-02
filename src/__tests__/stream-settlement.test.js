@@ -148,10 +148,26 @@ describe("利用量の読み取り", () => {
     const u = { ...emptyUsage(), inputTokens: 1, outputTokens: 2, receivedChars: 900, final: true };
     expect(completeUsage(u, { promptChars: 8000, nativeSearch: true })).toEqual(u);
   });
-  it("キャッシュは Claude だけ、検索料は検索を有効にしたときだけ加算する", () => {
+  it("ChatGPT のキャッシュ書き込みを、検索あり・なしの両方で読む", () => {
+    const details = { cached_tokens: 3, cache_write_tokens: 4473 };
+    expect(read({ type: "response.completed", response: { usage: { input_tokens: 8675, output_tokens: 366, input_tokens_details: details }, output: [] } }))
+      .toMatchObject({ inputTokens: 8675, cacheCreationTokens: 4473, cacheReadTokens: 3, final: true });
+    expect(read({ choices: [], usage: { prompt_tokens: 8675, completion_tokens: 366, prompt_tokens_details: details } }))
+      .toMatchObject({ inputTokens: 8675, cacheCreationTokens: 4473, cacheReadTokens: 3, final: true });
+  });
+
+  it("ChatGPT は書き込みの割増分だけを足し、Gemini には足さない", () => {
+    const u = { ...emptyUsage(), inputTokens: 8675, outputTokens: 366, cacheCreationTokens: 4473 };
+    const base = (input, output) => 8675 * input + 366 * output;
+    expect(usageCostMicro("gpt-6.2-sol", u, false)).toBeCloseTo(base(2, 10) + 4473 * 2 * 0.25, -1);
+    expect(usageCostMicro("gpt-5.6-luna", u, false)).toBeGreaterThan(Math.round(base(0.2, 1.2)));
+    expect(usageCostMicro("gemini-3.1-flash-lite", u, false)).toBe(usageCostMicro("gemini-3.1-flash-lite", { ...u, cacheCreationTokens: 0 }, false));
+  });
+
+  it("キャッシュの全額は Claude だけ、検索料は検索を有効にしたときだけ加算する", () => {
     const u = { ...emptyUsage(), inputTokens: 100, outputTokens: 10, cacheCreationTokens: 1000, searchCount: 1 };
     expect(usageCostMicro("claude-sonnet-5-5", u, false)).toBe(100 * 2 + 10 * 10 + 1000 * 2 * 1.25);
     expect(usageCostMicro("claude-sonnet-5-5", u, true)).toBe(100 * 2 + 10 * 10 + 1000 * 2 * 1.25 + 10000);
-    expect(usageCostMicro("gpt-6.2-sol", u, false)).toBe(100 * 2 + 10 * 10);
+    expect(usageCostMicro("gpt-6.2-sol", { ...u, cacheCreationTokens: 0 }, false)).toBe(100 * 2 + 10 * 10);
   });
 });

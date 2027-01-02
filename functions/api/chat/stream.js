@@ -191,10 +191,12 @@ async function callAnthropic(apiKey, model, system, message, userParts, nativeSe
       // Research mode: search finds the page, fetch reads it. Without fetch the
       // model only ever sees result snippets, which is why a panel can name the
       // right page and still not know the number printed on it.
-      // Basic web_fetch (not the 2026 dynamic-filtering variants) on purpose:
-      // dynamic filtering runs the code execution tool, whose cost this proxy
-      // does not meter. max_content_tokens is the deterministic, fully-billed
-      // lever instead. Fetch itself carries no per-use fee.
+      // Basic tool variants (not the 2026 dynamic-filtering ones) on purpose:
+      // measured on 2027-01-03, those made normal search rounds cost 18% (Sonnet)
+      // to 54% (Opus) more and take 2-3x as long, with no citations in 12 runs.
+      // Research rounds got ~13% cheaper but lost their citations too.
+      // max_content_tokens is the deterministic lever instead. Fetch itself
+      // carries no per-use fee.
       body.tools.push({
         type: "web_fetch_20250910",
         name: "web_fetch",
