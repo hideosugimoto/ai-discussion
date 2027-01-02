@@ -1,6 +1,8 @@
 // 議論1件の保存形式。端末（IndexedDB）・クラウド・一括アップロード・復元が
 // 同じ定義を通るようにする。項目を増やすときはここを直せば全経路に届く。
 
+import { supportersOf } from "./agreements";
+
 const CONFIDENCE = ["high", "medium", "low"];
 const PRIORITIES = ["high", "medium", "low"];
 const SURVIVES = ["yes", "partial", "no"];
@@ -70,6 +72,15 @@ const points = (v) => list(v, 5)
   .map((x) => ({ point: str(typeof x === "string" ? x : x?.point, 1000) }))
   .filter((x) => x.point);
 
+// 合意点だけは、誰が賛成したかも残す。
+const agreementPoints = (v) => list(v, 5)
+  .map((x) => ({ source: x, item: points([x])[0] }))
+  .filter(({ item }) => item)
+  .map(({ source, item }) => {
+    const supporters = supportersOf(source);
+    return supporters ? { ...item, supporters } : item;
+  });
+
 // throughRound = この要約が反映済みの最後のラウンド。これが無い・議論の長さを
 // 超えるもの・中身が空のものは使わない（ラウンドごとの要約から作り直す）。
 export function sanitizeRolling(r, roundCount) {
@@ -77,7 +88,7 @@ export function sanitizeRolling(r, roundCount) {
   if (!Number.isInteger(r.throughRound) || r.throughRound < 1 || r.throughRound > roundCount) return null;
   const stances = isObject(r.stances) ? r.stances : {};
   const rolling = {
-    agreements: points(r.agreements),
+    agreements: agreementPoints(r.agreements),
     disagreements: points(r.disagreements),
     unresolved: points(r.unresolved),
     stances: Object.fromEntries(

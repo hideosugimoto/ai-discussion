@@ -7,7 +7,7 @@
 {
   "round": {
     "agreements": [
-      { "point": "合意内容の要約", "supporters": ["claude", "chatgpt", "gemini"], "quote": "該当発言の一部（20字以内）" }
+      { "point": "合意内容の要約", "evidence": { "賛成したAIのID": "そのAI自身の賛成発言の引用（20字以内）" }, "quote": "該当発言の一部（20字以内）" }
     ],
     "disagreements": [
       { "point": "対立点の要約", "positions": { "claude": "Claudeの立場", "chatgpt": "ChatGPTの立場", "gemini": "Geminiの立場" }, "quote": "該当発言の一部（20字以内）" }
@@ -25,7 +25,7 @@
     }
   },
   "rolling": {
-    "agreements": [ { "point": "議論全体での現時点の合意点" } ],
+    "agreements": [ { "point": "議論全体での現時点の合意点", "supporters": ["賛成したAIのID"] } ],
     "disagreements": [ { "point": "議論全体での現時点の対立点" } ],
     "unresolved": [ { "point": "未解決の論点" } ],
     "stances": {
@@ -40,7 +40,12 @@
 【ルール】
 - JSONのみを出力。説明文やマークダウンは不要。
 - 各カテゴリは0件でも空配列で含める。
-- supporters/raisedBy/ai および stances のキーは必ず "claude", "chatgpt", "gemini" のいずれか。
+- 合意点に数えるのは、そのAI自身の発言に同じ趣旨の記述があるAIだけ。触れていない・反論していないだけのAIは賛成に数えない。
+- round.agreements の evidence には、賛成したAIごとに、その発言の引用を入れる。引用できないAIのキーは書かない。
+- 2者以上が賛成しているものだけを合意点にする。3者全員の賛成である必要はない。1者だけの主張は stances に書く。
+- 合意の point は、賛成した全員が述べている範囲にとどめる。1者だけが付けた条件・留保・数値を全員の合意に混ぜない。
+- rolling.agreements の supporters は、累積要約にある賛成者と、今回 evidence を示せたAIだけにする。後で反対に回ったAIは外す。
+- evidence/supporters/raisedBy/ai および stances のキーは必ず "claude", "chatgpt", "gemini" のいずれか。
 - round.quote は発言本文から直接引用（該当がなければ省略可）。Round 1では round.positionChanges は空配列。
 - rolling は「前回までの累積要約」がある場合はそれと最新ラウンドを統合し、無ければ最新ラウンドだけから生成する。
   解決済みの論点は agreements へ移すか除外し、重複は統合し、stances は最新の立場を反映する。

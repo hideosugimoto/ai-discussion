@@ -41,5 +41,5 @@
 - 各AIが言及していない論点のstanceは"言及なし"、argument/evidenceは空文字
 - stanceは必ず「賛成」「反対」「中立」「条件付き」「言及なし」のいずれか
 - argument/evidenceは発言内容の要約であり、創作しないこと
-- consensusとunresolvedは各0〜3件
+- consensusとunresolvedは各0〜3件。consensusは、3者それぞれの発言に同じ趣旨の記述がある点だけにする（触れていないAIがいる点は含めない）
 - 全ラウンドの発言を通して分析すること（最新ラウンドだけでなく）

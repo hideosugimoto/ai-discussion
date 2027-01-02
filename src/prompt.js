@@ -1,6 +1,7 @@
 import { MODELS, RESEARCH_CONFIG } from "./constants";
 import { buildAttachmentsBlock } from "./lib/fileParser";
 import { formatPlanForModel } from "./research/plan";
+import { agreementText, agreementTexts } from "./lib/agreements";
 import { formatInterventions, formatRoundMessages } from "./lib/transcript";
 
 // The trailing "do not print the character count" sentence is load-bearing.
@@ -10,8 +11,13 @@ import { formatInterventions, formatRoundMessages } from "./lib/transcript";
 // GPT-6.2 Sol never leaked either way (0/3 each, before and after; not re-run
 // since Claude moved to the 5.6 generation), so the
 // sentence is safe to keep in the shared guide. It must stay at the END of
-// QUALITY_GUIDE: that is the position the measurement covered.
-const QUALITY_GUIDE = "読みやすさを重視してください。候補・列挙・手順・比較など箇条書きにできる部分は箇条書きで示し、考察・理由・論証は文章で述べます。具体例や根拠を含め、一般論だけでなくあなた独自の視点を加えてください。指定された文字数を目安にしつつ、最低でも200字以上は述べてください。冗長な前置きや同じ主張の繰り返しは避け、新しい論点・反論・譲歩のいずれかを必ず1つ以上含めてください。文字数や字数のカウントを本文に書かないでください。";
+// qualityGuide: that is the position the measurement covered.
+const qualityGuide = (contribution) => `読みやすさを重視してください。候補・列挙・手順・比較など箇条書きにできる部分は箇条書きで示し、考察・理由・論証は文章で述べます。具体例や根拠を含め、一般論だけでなくあなた独自の視点を加えてください。指定された文字数を目安にしつつ、最低でも200字以上は述べてください。冗長な前置きや同じ主張の繰り返しは避け、${contribution}文字数や字数のカウントを本文に書かないでください。`;
+const QUALITY_GUIDE = qualityGuide("新しい論点・反論・譲歩のいずれかを必ず1つ以上含めてください。");
+
+// 3者は Round 1 を同時に書くので、互いの発言は見えない。ここで反論・譲歩を求めると、
+// 言っていない主張を他AIのものとして作り、それに反論する（実AIの Gemini で発生）。
+const ROUND1_GUIDE = `これは最初のラウンドで、他のAIの発言はまだありません。他のAIが何を主張しているかを想像して書いたり、それに反論・同意したりしないでください。違いは自分の主張の中身で示してください。${qualityGuide("見落とされやすい論点を必ず1つ以上含めてください。")}`;
 
 const MAX_CONTEXT_DISCUSSIONS = 3;
 const MAX_CONTEXT_TOPIC_LEN = 80;
@@ -36,7 +42,7 @@ function summariseSummary(summary) {
   if (summary.agreements?.length) {
     parts.push("合意: " + summary.agreements
       .slice(0, MAX_CONTEXT_ITEMS_PER_SECTION)
-      .map((a) => truncate(a.point, MAX_CONTEXT_POINT_LEN))
+      .map((a) => agreementText(a, MAX_CONTEXT_POINT_LEN))
       .join(" / "));
   }
   if (summary.disagreements?.length) {
@@ -88,7 +94,7 @@ export function formatSummaryForCompression(summary, roundIdx) {
 function formatRollingSummary(rolling) {
   const parts = [];
   if (rolling.agreements?.length) {
-    parts.push("合意: " + rolling.agreements.map((a) => a.point || a).join(" / "));
+    parts.push("合意: " + agreementTexts(rolling.agreements).join(" / "));
   }
   if (rolling.disagreements?.length) {
     parts.push("対立: " + rolling.disagreements.map((d) => d.point || d).join(" / "));
@@ -183,27 +189,27 @@ const RESEARCH_INSTRUCTION = `あなたは調査担当者です。意見を述�
 
 const MODE_INSTRUCTIONS = {
   standard: {
-    round1: `議題に対して自分の見解を250〜350字で述べてください。他のAIとの違いが出るよう、あなた自身の視点・特徴を活かして答えてください。${QUALITY_GUIDE}`,
+    round1: `議題に対して自分の見解を250〜350字で述べてください。他のAIとの違いが出るよう、あなた自身の視点・特徴を活かして答えてください。${ROUND1_GUIDE}`,
     roundN: `他のAIの発言を踏まえ、同意・反論・新視点を交えて200〜300字で応答してください。「〇〇の意見に対して」など発言者に言及しながら議論を深めてください。${QUALITY_GUIDE}`,
   },
   debate: {
-    round1: `議題に対して自分の立場を明確にし、250〜350字で主張してください。根拠を示し、他のAIとは異なる立場を取ることを意識してください。安易な同意は避け、鋭い論点を提示してください。${QUALITY_GUIDE}`,
+    round1: `議題に対して自分の立場を明確にし、250〜350字で主張してください。根拠を示し、他のAIとは異なる立場を取ることを意識してください。安易な同意は避け、鋭い論点を提示してください。${ROUND1_GUIDE}`,
     roundN: `他のAIの主張に対して積極的に反論・批判してください。200〜300字で、論理的な弱点や見落としを指摘し、自分の主張を強化してください。建設的な対立を心がけてください。${QUALITY_GUIDE}`,
   },
   brainstorm: {
-    round1: `議題に対して、常識にとらわれない自由なアイデアを250〜350字で提案してください。実現可能性より発想の独自性を重視し、「こんなのはどうか」という提案を複数出してください。${QUALITY_GUIDE}`,
+    round1: `議題に対して、常識にとらわれない自由なアイデアを250〜350字で提案してください。実現可能性より発想の独自性を重視し、「こんなのはどうか」という提案を複数出してください。${ROUND1_GUIDE}`,
     roundN: `他のAIのアイデアに乗っかり、さらに発展させるか、まったく別の角度からの新アイデアを200〜300字で提案してください。「Yes, and...」の姿勢で、否定より拡張を優先してください。${QUALITY_GUIDE}`,
   },
   factcheck: {
-    round1: `議題に対して、事実・データ・根拠に基づいた見解を250〜350字で述べてください。可能な限り具体的な数字や事例を挙げ、推測には「推測ですが」と明記してください。${QUALITY_GUIDE}`,
+    round1: `議題に対して、事実・データ・根拠に基づいた見解を250〜350字で述べてください。可能な限り具体的な数字や事例を挙げ、推測には「推測ですが」と明記してください。${ROUND1_GUIDE}`,
     roundN: `他のAIの発言の事実関係を検証してください。200〜300字で、正確な点は認め、不正確・曖昧な点は具体的に指摘し、正しい情報を補足してください。${QUALITY_GUIDE}`,
   },
   consensus: {
-    round1: `議題に対する自分の見解を250〜350字で述べつつ、他のAIと共有できそうな前提・価値観と、論点になりそうな点を明示してください。最初から合意の土台づくりを意識し、対立をあおらないでください。${QUALITY_GUIDE}`,
+    round1: `議題に対する自分の見解を250〜350字で述べつつ、他のAIと共有できそうな前提・価値観と、論点になりそうな点を明示してください。最初から合意の土台づくりを意識し、対立をあおらないでください。${ROUND1_GUIDE}`,
     roundN: `他のAIの発言の「正しい部分」を積極的に認めて取り込み、対立を勝ち負けにせず合意形成を目指してください。200〜300字で「合意できる点」と「まだ要調整の点」を切り分け、双方が受け入れられる第三案・条件付き合意を具体的に提案してください。${QUALITY_GUIDE}`,
   },
   decision: {
-    round1: `議題を「意思決定」として扱ってください。250〜350字で、取りうる選択肢を洗い出し、評価軸（例: コスト・リスク・実現性・期間など）を立てて各選択肢を簡潔に評価し、最後に現時点での暫定推奨を示してください。${QUALITY_GUIDE}`,
+    round1: `議題を「意思決定」として扱ってください。250〜350字で、取りうる選択肢を洗い出し、評価軸（例: コスト・リスク・実現性・期間など）を立てて各選択肢を簡潔に評価し、最後に現時点での暫定推奨を示してください。${ROUND1_GUIDE}`,
     roundN: `他のAIが挙げた選択肢・評価軸・評価に対して200〜300字で反論または補強し、見落とされたトレードオフや前提を指摘してください。そのうえで「どの条件ならどの選択肢が最適か」を条件付きで具体的に示してください。${QUALITY_GUIDE}`,
   },
   // 調査モード: this is not a discussion instruction — it is a work order. The
