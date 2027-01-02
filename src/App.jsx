@@ -12,7 +12,7 @@ import useKeyValidation from "./hooks/useKeyValidation";
 import { downloadMarkdown, downloadHtml } from "./export";
 import useSettings from "./hooks/useSettings";
 import useCryptoBackup from "./hooks/useCryptoBackup";
-import useDiscussion from "./hooks/useDiscussion";
+import useDiscussion, { AUTO_ROUNDS } from "./hooks/useDiscussion";
 import useAuth from "./hooks/useAuth";
 import useUsage from "./hooks/useUsage";
 import useRoundEstimate from "./hooks/useRoundEstimate";
@@ -22,6 +22,7 @@ import useBilling from "./hooks/useBilling";
 import Onboarding from "./components/Onboarding";
 import ConsensusCard from "./components/ConsensusCard";
 import FinalVerdict from "./components/FinalVerdict";
+import AutoRunStatus from "./components/AutoRunStatus";
 import DiscussionHeader from "./components/DiscussionHeader";
 import ExpandedPanels from "./components/ExpandedPanels";
 import HelpHint from "./components/HelpHint";
@@ -135,7 +136,7 @@ export default function App() {
           research,
           verdict, verdictLoading, handleGenerateVerdict,
           bottomRef,
-          handleStart: startDiscussion, handleNextRound, handleRetryMessages, handleStop, handleReset,
+          handleStart: startDiscussion, handleAutoRun, autoStatus, handleNextRound, handleRetryMessages, handleStop, handleReset,
           handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory,
           canSummarize, handleCreateSummary } = disc;
 
@@ -204,6 +205,17 @@ export default function App() {
   const handleStart = async () => {
     setActivePanel(null);
     await startDiscussion();
+  };
+
+  const canAutoRun = discussionMode !== "research" && discussionMode !== "conclusion";
+  // 完走したら結論の位置へ移動する。裁定が描画された後に動くよう effect で行う。
+  const [autoRunsDone, setAutoRunsDone] = useState(0);
+  useEffect(() => {
+    if (autoRunsDone) document.getElementById("final-verdict")?.scrollIntoView({ behavior:"smooth", block:"start" });
+  }, [autoRunsDone]);
+  const handleAutoStart = async () => {
+    setActivePanel(null);
+    if (await handleAutoRun()) setAutoRunsDone((n) => n + 1);
   };
 
   const handleResetInputs = () => {
@@ -471,14 +483,21 @@ export default function App() {
               disabled={running}
               summaryMode={summaryMode} setSummaryMode={setSummaryMode}
             />
-            <div style={{ padding:"8px 12px", borderTop:"1px solid var(--border)", display:"flex", justifyContent:"space-between", alignItems:"center", gap:8 }}>
+            <div style={{ padding:"8px 12px", borderTop:"1px solid var(--border)", display:"flex", justifyContent:"space-between", alignItems:"center", gap:8, flexWrap:"wrap" }}>
               <span style={{ fontSize:11, color:profile.trim()?"var(--success)":"var(--text3)" }}>{profile.trim()?"👤 プロフィールあり":"👤 なし"}</span>
-              <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+              <div style={{ display:"flex", gap:8, alignItems:"center", justifyContent:"flex-end", flexWrap:"wrap", marginLeft:"auto" }}>
                 {hasResettableState && (
                   <button onClick={handleResetInputs} aria-label="議題・モード・ペルソナをクリア"
                     title="今回の入力（議題・議論モード・ペルソナ・文脈）だけ初期化。APIキー・プロフィール・憲法は保持"
                     style={{ background:"none", border:"1px solid var(--border)", borderRadius:8, padding:"8px 12px", color:"var(--text3)", fontSize:11, cursor:"pointer" }}>
                     ↺ クリア
+                  </button>
+                )}
+                {canAutoRun && canStart && (
+                  <button onClick={handleAutoStart} disabled={!topic.trim()||running}
+                    title={`議論${AUTO_ROUNDS}ラウンド → 最終ジャッジ → 反論の検証まで自動で進めます。途中で停止できます`}
+                    style={{ background:"none", border:"1px solid var(--accent)", borderRadius:8, padding:"8px 14px", color:"var(--accent-light)", fontSize:12, fontWeight:700, cursor:topic.trim()?"pointer":"not-allowed", opacity:topic.trim()?1:0.35 }}>
+                    🏁 おまかせで結論まで
                   </button>
                 )}
                 <button onClick={handleStart} disabled={!topic.trim()||running||!canStart}
@@ -686,6 +705,8 @@ export default function App() {
         {started && discussionMode === "research" && (
           <ResearchPanel research={research} running={running} helpMode={help.helpMode} />
         )}
+
+        <AutoRunStatus status={started ? autoStatus : null} />
 
         {/* 最終ジャッジ（検証付き単一結論）: 議論が1ラウンド以上・停止中に提供 */}
         {started && discussionMode !== "research" && discussion.length > 0 && !running && (

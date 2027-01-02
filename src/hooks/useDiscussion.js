@@ -11,7 +11,7 @@ import {
   askPanelModel, callGPTMini, callPanelModel, ensureAttachmentSummaries, generateCombinedSummary,
   generateDetailedAnalysis, generateFinalVerdict, generateSearchQueries, generateVerdictCritique,
 } from "../lib/discussionAi";
-import { buildDataJson, sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "../lib/discussionRecord";
+import { buildDataJson, objectionOf, sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "../lib/discussionRecord";
 import { canCreateSummary, summaryStatus } from "../lib/summaryStatus";
 import { hasText, isIncomplete, settleRound } from "../lib/transcript";
 import useSyncedState from "./useSyncedState";
@@ -20,6 +20,9 @@ import researchPlanPromptText from "../prompts/research-plan.txt?raw";
 import researchReportPromptText from "../prompts/research-report.txt?raw";
 
 const SUMMARY_FAILED = { agreements: [], disagreements: [], unresolved: [], positionChanges: [], error: true };
+
+// おまかせ実行で進める議論のラウンド数。1ラウンドでは互いの主張への反論が出ない。
+export const AUTO_ROUNDS = 2;
 
 const isFreshSearchRound = (roundNum, intervention) => roundNum === 1 || !!(intervention || "").trim();
 
@@ -55,6 +58,8 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
   const [sidePanel, setSidePanel] = useState(false);
   const [actionPlanLoading, setActionPlanLoading] = useState(false);
   const [verdictLoading, setVerdictLoading] = useState(false);
+  // おまかせ実行: null / { message } = 進行中 / { message, halted: true } = 途中で停止
+  const [autoStatus, setAutoStatus] = useState(null);
   // 調査モード state. `ledger` is derived from the rounds (each round stores the
   // facts it added), so reload and history load rebuild it instead of trusting
   // a separate blob.
@@ -329,6 +334,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     if (round.isConclusion && setDiscussionMode) setDiscussionMode("standard");
   };
 
+  // 全員の発言が最後まで取れたら true（おまかせ実行が次へ進む条件）。
   const runRound = async (history, userIntervention) => {
     const session = sessionRef.current;
     const roundNum = history.length + 1;
@@ -358,7 +364,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
         profile,
         MODELS.map((m) => m.id),
       );
-      if (controller.signal.aborted) { cancelBeforeRound(); return; }
+      if (controller.signal.aborted) { cancelBeforeRound(); return false; }
       setResearchPlan(plan);
     }
 
@@ -384,7 +390,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
         searchContext = { results: lastSearchSourcesRef.current };
       }
     }
-    if (controller.signal.aborted) { cancelBeforeRound(); return; }
+    if (controller.signal.aborted) { cancelBeforeRound(); return false; }
 
     const round = {
       messages: targets.map((m) => ({ modelId: m.id, text: "", error: null, loading: true })),
@@ -399,8 +405,9 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     setDiscussion([...history, round]);
 
     const messages = await askModels({ targets, history, round, controller });
-    if (sessionRef.current !== session) return;
+    if (sessionRef.current !== session) return false;
     finishRound({ history, round, messages, controller });
+    return !controller.signal.aborted && !messages.some(isIncomplete);
   };
 
   // 最新ラウンドの未完了の発言（失敗・停止）だけを取り直す。modelIds 省略で全部。
@@ -411,6 +418,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     const targets = MODELS.filter((m) =>
       (!modelIds || modelIds.includes(m.id)) && last.messages.some((x) => x.modelId === m.id && isIncomplete(x)));
     if (!targets.length) return;
+    setAutoStatus(null);
 
     const session = sessionRef.current;
     const controller = beginRun();
@@ -450,6 +458,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     rollingBaseRef.current = null;
     lastSearchSourcesRef.current = [];
     setRunning(false);
+    setAutoStatus(null);
   };
 
   const clearDiscussion = () => {
@@ -508,8 +517,38 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     await runRound([], "");
   };
 
+  // おまかせ実行: 議論 → 裁定 → 反論の検証まで続けて進め、覆ったら1回だけ裁定し直す。
+  // 発言が欠けたまま結論を出さないよう、未完了の発言があればそこで止めて任せる。
+  // 完走して裁定が出たら true。
+  const handleAutoRun = async () => {
+    if (!topic.trim() || running) return false;
+    clearDiscussion();
+    setStarted(true);
+    const session = sessionRef.current;
+    const report = (status) => { if (sessionRef.current === session) setAutoStatus(status); };
+    for (let n = 1; n <= AUTO_ROUNDS; n++) {
+      report({ message: `議論 ${n}/${AUTO_ROUNDS} ラウンド` });
+      if (!(await runRound(discussionRef.current, ""))) {
+        report(discussionRef.current.length
+          ? { halted: true, message: "おまかせ実行を途中で止めました。未完了の発言があれば再試行してから、次のラウンドや最終ジャッジに進んでください。" }
+          : null);
+        return false;
+      }
+    }
+    report({ message: "最終ジャッジと反論の検証" });
+    const first = await handleGenerateVerdict();
+    const critique = first?.critique;
+    if (critique?.survives === "no") {
+      report({ message: "反論で結論が覆ったため、再ジャッジ" });
+      await handleGenerateVerdict(objectionOf(critique));
+    }
+    report(null);
+    return !!first;
+  };
+
   const handleNextRound = async () => {
     if (running) return;
+    setAutoStatus(null);
     await runRound(discussionRef.current, intervention);
   };
 
@@ -538,28 +577,32 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
   };
 
   const handleGenerateVerdict = async (priorObjection) => {
-    if ((!keys.chatgpt && !isPremium) || verdictLoading || discussion.length === 0) return;
+    const rounds = discussionRef.current;
+    if ((!keys.chatgpt && !isPremium) || verdictLoading || rounds.length === 0) return null;
     // priorObjection is a string only when invoked from the "re-judge" CTA;
     // the ↻ button passes a click event, which we must ignore here.
     const objection = typeof priorObjection === "string" ? priorObjection : "";
-    const input = { topic, rounds: discussion, personas, constitution, profile, priorObjection: objection };
+    const input = { topic, rounds, personas, constitution, profile, priorObjection: objection };
     const content = contentRef.current;
     const isCurrent = () => contentRef.current === content;
     setVerdictLoading(true);
     try {
       const base = await generateFinalVerdict(keys.chatgpt, authToken, viaProxy, input, discussionIdRef.current);
-      if (!isCurrent()) return;
+      if (!isCurrent()) return null;
       // Mark re-judged verdicts so the UI can show a "反論を反映済み" badge.
       const v = objection ? { ...base, rejudged: true } : base;
       setVerdict(v); // show the verdict immediately
       persist({ cloud: false });
       // Then stress-test it adversarially (best-effort; attaches when ready).
-      const critique = await generateVerdictCritique(keys.chatgpt, authToken, viaProxy, { ...input, recommendation: v.recommendation }, discussionIdRef.current);
-      if (!isCurrent()) return;
-      if (critique) setVerdict({ ...v, critique });
+      const critique = await generateVerdictCritique(keys, authToken, viaProxy, { ...input, recommendation: v.recommendation }, discussionIdRef.current);
+      if (!isCurrent()) return null;
+      const result = critique ? { ...v, critique } : v;
+      setVerdict(result);
       persist();
+      return result;
     } catch {
       if (isCurrent()) setVerdict({ recommendation: "生成に失敗しました。もう一度お試しください。", confidence: "low", resolved: [], caveats: [], decisionHint: "", error: true });
+      return null;
     } finally {
       setVerdictLoading(false);
     }
@@ -618,7 +661,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
     research: { plan: researchPlan, ledger, openItems, report, reportLoading, generateReport: handleGenerateReport },
     verdict, verdictLoading, handleGenerateVerdict,
     bottomRef,
-    handleStart, handleNextRound, handleRetryMessages, handleStop, handleReset,
+    handleStart, handleAutoRun, autoStatus, handleNextRound, handleRetryMessages, handleStop, handleReset,
     handleGenerateActionPlan, runDetailedAnalysis, loadFromHistory,
     canSummarize, handleCreateSummary,
   };

@@ -1,6 +1,7 @@
 import { MODELS } from "./constants";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { modelName } from "./lib/transcript";
 import { missingSummaryText, summaryStatus } from "./lib/summaryStatus";
 
 function sanitize(text) {
@@ -18,6 +19,8 @@ const SURVIVE_JA = { yes: "主要な反論に耐えた", partial: "条件付き�
 // ── Decision layer (Markdown) ───────────────────────────────────
 // The verdict + action plan are the multi-AI "deliverable"; we surface them at
 // the TOP of the export so the decisive output isn't buried under the rounds.
+const criticNote = (c) => (c.by ? `（検証: ${modelName(c.by)}）` : "");
+
 function verdictMarkdown(verdict) {
   if (!verdict || verdict.error || !verdict.recommendation) return [];
   const L = [`## 🏛️ 最終ジャッジ（裁定）`];
@@ -31,7 +34,7 @@ function verdictMarkdown(verdict) {
     verdict.caveats.forEach((c) => L.push(`- ${sanitize(c)}`));
   }
   if (verdict.critique?.survives) {
-    L.push(`**反対意見ストレステスト:** ${SURVIVE_JA[verdict.critique.survives] || ""}`);
+    L.push(`**反対意見ストレステスト:** ${SURVIVE_JA[verdict.critique.survives] || ""}${criticNote(verdict.critique)}`);
     if (verdict.critique.strongestObjection) L.push(`- 最強の反論: ${sanitize(verdict.critique.strongestObjection)}`);
     if (verdict.critique.fix) L.push(`- 補強: ${sanitize(verdict.critique.fix)}`);
   }
@@ -71,7 +74,7 @@ function verdictHtml(verdict) {
     parts.push(`<div style="margin-bottom:8px"><strong style="color:#ca8a04;font-size:13px">⚠ この結論が崩れる条件:</strong><ul style="margin:4px 0">${verdict.caveats.map((c) => `<li>${sanitizeHtml(c)}</li>`).join("")}</ul></div>`);
   }
   if (verdict.critique?.survives) {
-    parts.push(`<div style="margin-bottom:8px"><strong style="font-size:13px">🧪 反対意見ストレステスト:</strong> ${sanitizeHtml(SURVIVE_JA[verdict.critique.survives] || "")}${verdict.critique.strongestObjection ? `<br><span style="color:#666;font-size:12px">最強の反論: ${sanitizeHtml(verdict.critique.strongestObjection)}</span>` : ""}${verdict.critique.fix ? `<br><span style="color:#666;font-size:12px">補強: ${sanitizeHtml(verdict.critique.fix)}</span>` : ""}</div>`);
+    parts.push(`<div style="margin-bottom:8px"><strong style="font-size:13px">🧪 反対意見ストレステスト:</strong> ${sanitizeHtml((SURVIVE_JA[verdict.critique.survives] || "") + criticNote(verdict.critique))}${verdict.critique.strongestObjection ? `<br><span style="color:#666;font-size:12px">最強の反論: ${sanitizeHtml(verdict.critique.strongestObjection)}</span>` : ""}${verdict.critique.fix ? `<br><span style="color:#666;font-size:12px">補強: ${sanitizeHtml(verdict.critique.fix)}</span>` : ""}</div>`);
   }
   if (verdict.decisionHint) {
     parts.push(`<div style="margin-top:8px;font-size:13px;color:#333">🧑‍⚖️ <strong>最終判断はあなた:</strong> ${sanitizeHtml(verdict.decisionHint)}</div>`);

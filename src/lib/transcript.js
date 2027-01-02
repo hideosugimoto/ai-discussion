@@ -40,19 +40,24 @@ export function settleRound(round) {
 
 // 本文の無い発言は渡さない。「(エラー)」と書いて渡すと、他のAIがそれを
 // 発言として扱ってしまう。
-export function formatRoundMessages(round, personas, separator = "\n") {
-  const lines = round.messages.filter(hasText).map((m) => {
+// aliases を渡すと名前を伏せ、並びも呼び名の順にする（lib/anonymize.js）。
+export function formatRoundMessages(round, personas, separator = "\n", aliases = null) {
+  const spoken = round.messages.filter(hasText);
+  const ordered = aliases
+    ? [...spoken].sort((a, b) => (aliases[a.modelId] || "").localeCompare(aliases[b.modelId] || ""))
+    : spoken;
+  const lines = ordered.map((m) => {
     const persona = (personas?.[m.modelId] || "").trim();
-    const name = modelName(m.modelId);
+    const name = aliases?.[m.modelId] ?? modelName(m.modelId);
     const cut = isIncomplete(m) ? "（※途中で途切れた発言）" : "";
     return `[${persona ? `${name}（${persona}）` : name}]${cut} ${m.text}`;
   });
   return lines.length ? lines.join(separator) : "（このラウンドの発言は取得できませんでした）";
 }
 
-export function formatTranscript(rounds, personas) {
+export function formatTranscript(rounds, personas, aliases = null) {
   return rounds
-    .map((r, i) => `【Round ${i + 1}】\n${formatRoundMessages(r, personas, "\n\n")}`)
+    .map((r, i) => `【Round ${i + 1}】\n${formatRoundMessages(r, personas, "\n\n", aliases)}`)
     .join("\n\n---\n\n");
 }
 
