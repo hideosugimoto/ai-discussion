@@ -53,6 +53,10 @@ describe("readStreamEvent", () => {
     ["Gemini / ChatGPT", { error: { message: "boom" } }, "boom"],
   ])("途中のエラー: %s", (_n, json, message) => expect(readStreamEvent(json).error).toBe(message));
 
+  it("Claude が回答を断ったら、空や途中の発言を完了扱いにしない", () => {
+    expect(readStreamEvent({ type: "message_delta", delta: { stop_reason: "refusal" } })).toMatchObject({ end: true, error: "AIが安全上の理由で回答を控えました" });
+  });
+
   it("対象外のイベントは無視する", () => {
     for (const j of [null, {}, { type: "ping" }, { usage: { prompt_tokens: 1 }, choices: [] }]) {
       expect(readStreamEvent(j)).toEqual({ text: "", end: false, truncated: false, error: "" });

@@ -177,11 +177,14 @@ const mm = (tag) => ({ tag, label: labelFor(tag) });
 
 export const MODE_MODELS = {
   best: {
-    claude:  mm("claude-opus-5-5"),
+    claude:  mm("claude-opus-5-6"),
     chatgpt: mm("gpt-6.2-sol"),
     gemini:  mm("gemini-3.8-flash"),
   },
   fast: {
+    // 5.5 → 5.6 (2027-01-02, both modes): same price, same tokenizer, same
+    // 0.05x cache reads. Per Anthropic's migration guides the web search tools
+    // and effort "low" used here are unchanged.
     // Sonnet 5.5 is 33% cheaper per token than Sonnet 4.6. The docs' warning
     // that the 4.7+ tokenizer produces ~30% more tokens does not apply to this
     // app's Japanese prompts: count_tokens on one panel turn (2026-10-18) gave
@@ -189,7 +192,7 @@ export const MODE_MODELS = {
     // 4.8 — re-measure with count_tokens (free) before assuming otherwise.
     // 3.8 Flash has no Flash-Lite sibling yet (only a TTS variant), so the
     // cheapest Gemini stays 3.1 Flash-Lite.
-    claude:  mm("claude-sonnet-5-5"),
+    claude:  mm("claude-sonnet-5-6"),
     chatgpt: mm("gpt-6-luna"),
     gemini:  mm("gemini-3.1-flash-lite"),
   },
@@ -334,14 +337,18 @@ export function calcCostMicro(model, inputTokens, outputTokens, now = Date.now()
 export const ANTHROPIC_CACHE_WRITE_MULTIPLIER = 1.25;
 
 // The cache READ multiplier is per-model, not a constant: Anthropic moved Opus
-// 5.5 and Sonnet 5.5 to 0.05x (a $4/MTok model reads at $0.20, a $2/MTok model
+// and Sonnet 5.5 / 5.6 to 0.05x (a $4/MTok model reads at $0.20, a $2/MTok model
 // at $0.10) while every other model stays at the standard 0.1x. Billing reads
 // at 0.1x on a 0.05x model doubles the metered figure — safe for the proxy's
 // own budget but it halves what a paying user can actually do, which is the
 // same failure the Gemini 3.6 Flash promo caused in #7. Fable 5.1 (0.025x) is
 // listed for completeness although nothing routes it.
 export const ANTHROPIC_CACHE_READ_MULTIPLIER = 0.1;
+// The automatic price registration does NOT fill this table: 5.6 was registered
+// on 2026-12-28 without a row here. Check it whenever a new Claude is routed.
 const ANTHROPIC_CACHE_READ_MULTIPLIERS = {
+  "claude-opus-5-6":   0.05,
+  "claude-sonnet-5-6": 0.05,
   "claude-opus-5-5":   0.05,
   "claude-sonnet-5-5": 0.05,
   "claude-fable-5-1":  0.025,
