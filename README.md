@@ -118,6 +118,18 @@ npx wrangler kv namespace create KV
 | `STRIPE_PRICE_ID_PLUS` | Plus プラン (1,980円/月 subscription) の Price ID |
 | `STRIPE_CREDIT_PRICE_ID` | 追加クレジット (500円 one-time) の Price ID |
 
+### Stripe Webhook
+
+送信先は `https://<ドメイン>/api/billing/webhook`。次の5つのイベントを有効にする：
+
+- `checkout.session.completed`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+- `invoice.paid`
+- `invoice.payment_failed`
+
+プランは、通知の中身ではなく Stripe API で取得した現在の契約状態で決まる。処理に失敗すると 500 を返し、Stripe の再送で反映する。
+
 ## Cloudflare Pagesへのデプロイ
 
 ### 方法A：GitHub経由（推奨）

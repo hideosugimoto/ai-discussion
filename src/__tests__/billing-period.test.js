@@ -45,7 +45,7 @@ const ctx = (DB, body) => ({
   request: new Request("https://x.test", { method: "POST", body: JSON.stringify(body) }),
 });
 const usage = async (DB) => (await usageApi(ctx(DB, {}))).json();
-const stripeSays = (anchor) => vi.stubGlobal("fetch", vi.fn(async () => Response.json({ billing_cycle_anchor: anchor })));
+const stripeSays = (anchor) => vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "sub_1", status: "active", metadata: { plan: "premium" }, billing_cycle_anchor: anchor })));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -110,16 +110,20 @@ describe("月末加入で枠が二重にならない", () => {
 describe("起点の記録", () => {
   const setup = () => { const db = createDb(); vi.setSystemTime(at("2027-01-31T10:00:05Z")); return db; };
 
-  it("Stripe に聞けないときは通知の時刻を使い、プランは有効にする", async () => {
+  it("Stripe に聞けないときは通知の時刻で仮に有効にし、再送で正しい起点に直す", async () => {
     const db = setup();
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
-    expect((await send(db, "checkout.session.completed", signup)).status).toBe(200);
+    expect((await send(db, "checkout.session.completed", signup)).status).toBe(500);
     expect(db.user()).toMatchObject({ plan: "premium", billing_anchor: "2027-01-31 10:00:05" });
+    stripeSays(secs("2027-01-31T10:00:00Z"));
+    expect((await send(db, "checkout.session.completed", signup)).status).toBe(200);
+    expect(db.user()).toMatchObject({ plan: "premium", billing_anchor: "2027-01-31 10:00:00" });
   });
 
   it("契約の更新通知で補い、別の契約の通知では動かさない", async () => {
     const db = setup();
     db.sqlite.exec("UPDATE users SET plan='premium', stripe_subscription_id='sub_1'");
+    stripeSays(secs("2026-11-15T03:00:00Z"));
     await send(db, "customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "active", billing_cycle_anchor: secs("2026-11-15T03:00:00Z") });
     expect(db.user().billing_anchor).toBe("2026-11-15 03:00:00");
     await send(db, "customer.subscription.updated", { id: "sub_old", customer: "cus_1", status: "active", billing_cycle_anchor: secs("2026-01-01T00:00:00Z") });
