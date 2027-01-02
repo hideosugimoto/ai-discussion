@@ -34,6 +34,11 @@ describe("サマリーの整形", () => {
     expect(restoreSummaries(undefined)).toEqual([]);
   });
 
+  it("立場の記録が無ければ、空の立場を足さない", () => {
+    expect(cleanRoundSummary({ ...good, stances: undefined })).not.toHaveProperty("stances");
+    expect(cleanRoundSummary({ ...good, stances: { claude: "" } })).not.toHaveProperty("stances");
+  });
+
   it("何も書かれていないものを空と判定する", () => {
     expect(isEmptySummary(cleanRoundSummary({}))).toBe(true);
     expect(isEmptySummary(cleanRoundSummary(good))).toBe(false);

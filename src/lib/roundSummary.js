@@ -16,6 +16,7 @@ const items = (list, key) => (Array.isArray(list) ? list : [])
 
 export function cleanRoundSummary(summary, speakers) {
   const s = isObject(summary) ? summary : {};
+  const stances = textMap(s.stances);
   return {
     agreements: normalizeAgreements(items(s.agreements, "point")
       .map(({ supporters, ...rest }) => (Array.isArray(supporters) ? { ...rest, supporters } : rest)), speakers),
@@ -23,14 +24,15 @@ export function cleanRoundSummary(summary, speakers) {
       .map(({ positions, ...rest }) => (isObject(positions) ? { ...rest, positions: textMap(positions) } : rest)),
     unresolved: items(s.unresolved, "point"),
     positionChanges: items(s.positionChanges, "description"),
-    stances: textMap(s.stances),
+    // 共有データには立場が無い。空の枠が出ないよう、あるときだけ持たせる。
+    ...(Object.keys(stances).length ? { stances } : {}),
     ...(s.error ? { error: true } : {}),
   };
 }
 
 // 表示できる中身が1つも無いか。
 export const isEmptySummary = ({ stances, error: _error, ...sections }) =>
-  !Object.keys(stances).length && Object.values(sections).every((list) => !list.length);
+  !stances && Object.values(sections).every((list) => !list.length);
 
 // 保存済みのサマリー。null は「生成中」の印なので、復元後は「なし」として扱う。
 export const restoreSummaries = (list) =>
