@@ -5,6 +5,7 @@
 import {
   calcAnthropicCacheCostMicro,
   calcCostMicro,
+  calcOpenAICacheWriteMicro,
   calcSearchCostMicro,
   detectProvider,
   nativeSearchPricingKey,
@@ -59,6 +60,7 @@ export function applyUsageEvent(usage, parsed) {
       ...next,
       inputTokens: u.input_tokens || 0,
       outputTokens: u.output_tokens || 0,
+      cacheCreationTokens: u.input_tokens_details?.cache_write_tokens || 0,
       cacheReadTokens: u.input_tokens_details?.cached_tokens || 0,
       searchCount: (parsed.response.output || []).filter((o) => String(o.type || "").includes("web_search")).length,
       final: true,
@@ -79,6 +81,7 @@ export function applyUsageEvent(usage, parsed) {
       ...next,
       inputTokens: parsed.usage.prompt_tokens,
       outputTokens: parsed.usage.completion_tokens || 0,
+      cacheCreationTokens: parsed.usage.prompt_tokens_details?.cache_write_tokens || 0,
       cacheReadTokens: parsed.usage.prompt_tokens_details?.cached_tokens || 0,
       final: true,
     };
@@ -133,14 +136,15 @@ export function usageCeiling({ outputTokens, nativeSearch, maxUses, fetchTokens 
 }
 
 // Anthropic's input_tokens excludes cache tokens, so those are billed on top.
-// OpenAI/Gemini already fold cached tokens into their counts. `priorSearches` is
-// how much of the provider's monthly free search tier is already used
+// OpenAI/Gemini already fold cached tokens into their counts; OpenAI adds only a
+// surcharge for cache writes. `priorSearches` is how much of the provider's
+// monthly free search tier is already used
 // (_lib_search_quota.js); only Gemini has one.
 export function usageCostMicro(model, usage, nativeSearch, priorSearches = 0) {
   const provider = detectProvider(model);
   const cache = provider === "anthropic"
     ? calcAnthropicCacheCostMicro(model, usage.cacheCreationTokens, usage.cacheReadTokens)
-    : 0;
+    : provider === "openai" ? calcOpenAICacheWriteMicro(model, usage.cacheCreationTokens) : 0;
   const searches = nativeSearch ? usage.searchCount : 0;
   const search = Array.from({ length: searches }, (_, i) =>
     calcSearchCostMicro(nativeSearchPricingKey(provider), priorSearches + i)).reduce((a, b) => a + b, 0);

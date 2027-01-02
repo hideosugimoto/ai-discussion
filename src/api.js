@@ -8,8 +8,8 @@ import { streamAI } from "./lib/aiStream";
 // tools server-side; these direct calls mirror it so "自分のキーを優先" keeps
 // 調査モード / 各AI個別検索 working instead of silently running searchless.
 // Deliberately the BASIC Anthropic tool variants, exactly like the proxy: the
-// 2026 dynamic-filtering variants run the code execution tool underneath, and
-// max_content_tokens is the deterministic lever we want instead.
+// 2026 dynamic-filtering variants cost more on normal rounds, took longer and
+// lost the citations when measured (see callAnthropic in the proxy).
 const ANTHROPIC_SEARCH_TOOL = "web_search_20250305";
 const ANTHROPIC_FETCH_TOOL = "web_fetch_20250910";
 

@@ -379,6 +379,21 @@ export function calcAnthropicCacheCostMicro(model, cacheCreationTokens, cacheRea
   );
 }
 
+// OpenAI's surcharge for input written to its prompt cache, in microdollars.
+// From GPT-5.6 on, those tokens cost 1.25x and are reported as cache_write_tokens,
+// already counted once inside the input total — so only the extra 0.25x is added.
+// Earlier models have no write charge and do not report the field.
+// Writing is automatic above 1,024 tokens: one native search wrote ~4,500-4,900
+// of its ~8,600 input tokens (2027-01-03).
+// Source: https://developers.openai.com/api/docs/guides/prompt-caching
+const OPENAI_CACHE_WRITE_SURCHARGE = 0.25;
+
+export function calcOpenAICacheWriteMicro(model, cacheWriteTokens, now = Date.now()) {
+  const pricing = pricingFor(model, now);
+  if (!pricing) return 0;
+  return Math.round((cacheWriteTokens || 0) * pricing.input * OPENAI_CACHE_WRITE_SURCHARGE);
+}
+
 // Pre-debit upper-bound estimate (500 input + the call's output ceiling), used
 // to reserve budget before the upstream call so concurrent requests can't race
 // past the monthly cap. `maxOutputTokens` defaults to the panel-turn ceiling;
