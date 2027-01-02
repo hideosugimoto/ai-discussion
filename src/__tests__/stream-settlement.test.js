@@ -132,7 +132,17 @@ describe("利用量の読み取り", () => {
     const ceiling = usageCeiling({ outputTokens: 4000, nativeSearch: true, maxUses: 3, fetchTokens: 6000 });
     const u = completeUsage({ ...emptyUsage(), inputTokens: 100 }, { promptChars: 8000, nativeSearch: true, ceiling });
     expect(u).toMatchObject({ inputTokens: 100 + 3 * 16000, outputTokens: 4000, searchCount: 3 });
-    expect(usageCeiling({ outputTokens: 4000, nativeSearch: false, maxUses: 3 })).toEqual({ outputTokens: 4000, searches: 0, toolInputTokens: 0 });
+    const off = usageCeiling({ outputTokens: 4000, nativeSearch: false, maxUses: 3 });
+    expect(completeUsage(emptyUsage(), { promptChars: 50, nativeSearch: false, ceiling: off })).toMatchObject({ inputTokens: 50, searchCount: 0 });
+  });
+  it("ChatGPT の検索は回数の制限が無いので、離脱までに始まった回数で計上する", () => {
+    const search = { type: "response.output_item.added", item: { type: "web_search_call" } };
+    const seen = read(search, { type: "response.output_item.added", item: { type: "message" } }, search);
+    expect(seen.searchCount).toBe(2);
+    const ceiling = usageCeiling({ outputTokens: 4000, nativeSearch: true });
+    expect(completeUsage(seen, { promptChars: 100, nativeSearch: true, ceiling })).toMatchObject({ inputTokens: 100 + 2 * 10000, searchCount: 2 });
+    // 最後まで届いたときは、最終の回数に置き換える（二重に数えない）。
+    expect(read(search, { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 }, output: [{ type: "web_search_call" }] } }).searchCount).toBe(1);
   });
   it("確定した利用量は変えない", () => {
     const u = { ...emptyUsage(), inputTokens: 1, outputTokens: 2, receivedChars: 900, final: true };

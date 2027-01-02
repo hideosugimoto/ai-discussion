@@ -65,6 +65,14 @@ export function applyUsageEvent(usage, parsed) {
     };
   }
 
+  // Searches as they start: nothing bounds their number on the Responses API, so
+  // a client that leaves mid-answer must be billed for the ones it triggered.
+  // The terminal event above replaces this with the final count.
+  if (parsed.type === "response.output_item.added") {
+    const isSearch = String(parsed.item?.type || "").includes("web_search");
+    return isSearch ? { ...next, searchCount: next.searchCount + 1 } : next;
+  }
+
   // OpenAI Chat Completions (stream_options.include_usage), sent once at the end.
   if (parsed.usage?.prompt_tokens) {
     return {
@@ -107,11 +115,12 @@ export function completeUsage(usage, { promptChars, nativeSearch, ceiling = null
   if (usage.final) return usage;
   const knownInput = usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens;
   const input = knownInput > 0 ? usage.inputTokens : promptChars;
+  const searchCount = nativeSearch ? Math.max(usage.searchCount, ceiling?.searches || 1) : usage.searchCount;
   return {
     ...usage,
-    inputTokens: input + (ceiling?.toolInputTokens || 0),
+    inputTokens: input + (ceiling ? searchCount * ceiling.tokensPerSearch : 0),
     outputTokens: Math.max(usage.outputTokens, usage.receivedChars + HIDDEN_OUTPUT_ALLOWANCE, ceiling?.outputTokens || 0),
-    searchCount: nativeSearch ? Math.max(usage.searchCount, ceiling?.searches || 1) : usage.searchCount,
+    searchCount,
   };
 }
 
@@ -120,8 +129,7 @@ export function completeUsage(usage, { promptChars, nativeSearch, ceiling = null
 // usage, so SEARCH_RESULT_TOKENS is an assumption, not a measurement.
 const SEARCH_RESULT_TOKENS = 10_000;
 export function usageCeiling({ outputTokens, nativeSearch, maxUses, fetchTokens = 0 }) {
-  const searches = nativeSearch ? maxUses || 1 : 0;
-  return { outputTokens, searches, toolInputTokens: searches * (SEARCH_RESULT_TOKENS + fetchTokens) };
+  return { outputTokens, searches: nativeSearch ? maxUses || 1 : 0, tokensPerSearch: SEARCH_RESULT_TOKENS + fetchTokens };
 }
 
 // Anthropic's input_tokens excludes cache tokens, so those are billed on top.
