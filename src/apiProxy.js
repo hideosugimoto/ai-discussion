@@ -53,7 +53,7 @@ export async function callProxyClaude(token, model, sys, user, onChunk, signal, 
       "Authorization": `Bearer ${token}`,
     },
     body: JSON.stringify(body),
-  }, { signal, onChunk, label: "Proxy" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "Proxy" });
 }
 
 export async function callProxyChatGPT(token, model, sys, user, onChunk, signal, sessionId, turnNumber, nativeSearch, opts) {
@@ -67,7 +67,7 @@ export async function callProxyChatGPT(token, model, sys, user, onChunk, signal,
       "Authorization": `Bearer ${token}`,
     },
     body: JSON.stringify(body),
-  }, { signal, onChunk, label: "Proxy" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "Proxy" });
 }
 
 export async function callProxyGemini(token, model, sys, user, onChunk, signal, sessionId, turnNumber, nativeSearch, opts) {
@@ -81,5 +81,5 @@ export async function callProxyGemini(token, model, sys, user, onChunk, signal, 
       "Authorization": `Bearer ${token}`,
     },
     body: JSON.stringify(body),
-  }, { signal, onChunk, label: "Proxy" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "Proxy" });
 }

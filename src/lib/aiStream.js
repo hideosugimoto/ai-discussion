@@ -3,6 +3,8 @@
 // 「途中で終わった」を「完了」と取り違えないことが目的。止まった・切れた・上限に
 // 達した応答は、理由つきの Error にする。受信済みの本文は onChunk で渡し済み。
 
+import { readSources } from "./sources";
+
 // 本番の記録（2027-01-02 時点の180件）で最長45秒。その2倍を無応答の限度にする。
 export const IDLE_TIMEOUT_MS = 90_000;
 // 生存通知だけが届き続ける場合の歯止め。
@@ -36,6 +38,7 @@ export function readStreamEvent(json) {
   const failed = !!failure || json?.type === "error" || json?.type === "response.failed";
   return {
     text: json?.delta?.text || extractChatGPTChunk(json) || extractGeminiText(json),
+    sources: readSources(json),
     end: !!(stop || finish || geminiFinish || incomplete || json?.type === "response.completed" || json?.type === "message_stop"),
     truncated: stop === "max_tokens" || stop === "model_context_window_exceeded" || finish === "length" || geminiFinish === "MAX_TOKENS" || incomplete,
     error: stop === "refusal" ? REFUSED_MESSAGE : failed ? String(failure?.message || json?.message || "AI側でエラーが発生しました").slice(0, 300) : "",
@@ -105,7 +108,7 @@ async function readEvents(res, onEvent, deadline) {
   }
 }
 
-export async function streamAI(url, init, { signal, onChunk, label = "AI" }) {
+export async function streamAI(url, init, { signal, onChunk, onSource, label = "AI" }) {
   const deadline = createDeadline(signal);
   let full = "";
   let ended = false;
@@ -119,6 +122,7 @@ export async function streamAI(url, init, { signal, onChunk, label = "AI" }) {
     }
     await readEvents(res, (event) => {
       if (event.text) { full += event.text; onChunk(event.text); }
+      if (event.sources.length) onSource?.(event.sources);
       if (event.error) throw new Error(event.error);
       ended = ended || event.end;
       truncated = truncated || event.truncated;

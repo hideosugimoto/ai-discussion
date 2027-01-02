@@ -337,8 +337,10 @@ export function buildPrompt(modelId, topic, profile, history, roundNum, userInte
   // Native search mode: each AI uses its own web search tool instead of the
   // shared injected evidence block. Give a light instruction (no source list);
   // the shared search block is suppressed below.
+  // 「必要に応じて」だと Gemini 3.8 Flash は検索せずに答えることが多い（2027-01-02 の
+  // 実測で検索したのは7回中4回、この文面で6回中5回）。
   const nativeText = nativeSearch
-    ? "\n\n【Web検索】必要に応じてWeb検索ツールで最新情報を調べ、固有名詞・数値は具体名と出典を示してください。検索で裏が取れない事項は【推測】と明示してください。"
+    ? "\n\n【Web検索】発言を書く前に、必ずWeb検索ツールで最新情報を調べてください。記憶だけで書かず、固有名詞・数値は具体名と出典を示してください。検索で裏が取れない事項は【推測】と明示してください。"
     : "";
 
   const displayName = myPersona ? `${modelName}（${myPersona}）` : modelName;

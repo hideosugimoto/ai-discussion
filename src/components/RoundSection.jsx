@@ -1,4 +1,5 @@
 import MessageBubble from "./MessageBubble";
+import SourceList from "./SourceList";
 import { isIncomplete } from "../lib/transcript";
 
 export default function RoundSection({ round, roundNum, isLatest, personas, summary, onRetry }) {
@@ -23,22 +24,7 @@ export default function RoundSection({ round, roundNum, isLatest, personas, summ
           </button>
         </div>
       )}
-      {Array.isArray(round.searchSources) && round.searchSources.length > 0 && (
-        <details style={{ marginTop:10, fontSize:11, color:"var(--text3)" }}>
-          <summary style={{ cursor:"pointer", color:"var(--text2)" }}>
-            🔎 このラウンドで3AIに渡した出典（{round.searchSources.length}）
-          </summary>
-          <ol style={{ margin:"8px 0 0", paddingLeft:20, lineHeight:1.6 }}>
-            {round.searchSources.map((s, idx) => (
-              <li key={idx}>
-                <a href={s.url} target="_blank" rel="noopener noreferrer" style={{ color:"var(--accent-light)" }}>
-                  {s.title || s.url}
-                </a>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
+      <SourceList label="このラウンドで3AIに渡した出典" sources={round.searchSources} />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { callClaude, callChatGPT, callGemini } from "../api";
 import { callProxyClaude, callProxyChatGPT, callProxyGemini } from "../apiProxy";
 import { CRITIC_MODEL, SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
 import { normalizeAgreements } from "./agreements";
+import { sourceFields } from "./sources";
 import { createAliases, restoreNames } from "./anonymize";
 import { shouldSummarize } from "./fileParser";
 import { buildCombinedSummaryInput, buildCritiqueInput, buildVerdictInput } from "./analysisPrompts";
@@ -33,12 +34,14 @@ export function callPanelModel(modelId, viaProxy, call) {
 export async function askPanelModel(modelId, viaProxy, call) {
   let partial = "";
   const onChunk = (chunk) => { partial += chunk; call.onChunk(chunk); };
-  const done = (fields) => ({ modelId, error: null, loading: false, ...fields });
+  let sources = [];
+  const onSource = (found) => { sources = [...sources, ...found]; };
+  const done = (fields) => ({ modelId, error: null, loading: false, ...fields, ...sourceFields({ sources, search: call.search }) });
   const stopped = () => (partial.trim()
     ? done({ text: partial, stopped: true })
     : done({ text: "", error: "停止しました", stopped: true }));
   try {
-    const text = await callPanelModel(modelId, viaProxy, { ...call, onChunk });
+    const text = await callPanelModel(modelId, viaProxy, { ...call, onChunk, opts: { ...call.opts, onSource } });
     if (call.signal?.aborted) return stopped();
     return done({ text, error: text.trim() ? null : "回答が空でした" });
   } catch (e) {

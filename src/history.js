@@ -1,5 +1,6 @@
 import { sanitizeLedger, sanitizeOpenItems } from "./research/ledger";
 import { sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "./lib/discussionRecord";
+import { sourceFields } from "./lib/sources";
 import { settleMessage } from "./lib/transcript";
 
 const DB_NAME = "ai-discussion-history";
@@ -30,6 +31,7 @@ function validateMessage(m) {
     error: typeof m.error === "string" ? m.error : null,
     loading: m.loading === true,
     ...(m.stopped === true ? { stopped: true } : {}),
+    ...sourceFields(m),
   });
 }
 
