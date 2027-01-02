@@ -1,6 +1,7 @@
 import { MODELS } from "./constants";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { missingSummaryText, summaryStatus } from "./lib/summaryStatus";
 
 function sanitize(text) {
   return (text || "")
@@ -190,6 +191,8 @@ export function exportToMarkdown(topic, discussion, summaries, personas, verdict
       }
       lines.push("");
     }
+    const missing = missingSummaryText(summaryStatus(round, summary));
+    if (missing) lines.push(`*📊 ${missing}*`, "");
   });
 
   lines.push(`---`);
@@ -261,6 +264,9 @@ export function exportToHtml(topic, discussion, summaries, personas, verdict, ac
         </div>`;
       }
     }
+
+    const missing = missingSummaryText(summaryStatus(round, summary));
+    if (missing) summaryHtml = `<div style="color:#888;font-size:13px;margin-top:8px">📊 ${missing}</div>`;
 
     return `<section style="margin-bottom:32px">
       <h2 style="font-size:16px;color:#444;border-bottom:1px solid #e0e0e0;padding-bottom:8px;margin-bottom:16px">Round ${i + 1}</h2>
