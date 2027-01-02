@@ -247,6 +247,10 @@ export const VALIDATION_MODELS = {
 // GPT-5.4 mini rates these eight background jobs used before.
 export const SUMMARY_MODEL = "gpt-6-luna";
 
+// 裁定（SUMMARY_MODEL）への反論を検証するモデル。同じモデルに自分の結論を検証させ
+// ないよう、別の会社のモデルにする（verdict-fairness.test.js が会社の違いを確認する）。
+export const CRITIC_MODEL = VALIDATION_MODELS.claude;
+
 // --- Web search (grounding) configuration ---------------------------------
 // Phase 1 unified-search architecture: one retrieval per round is injected
 // identically into all three AIs (see functions/api/search/query.js). The

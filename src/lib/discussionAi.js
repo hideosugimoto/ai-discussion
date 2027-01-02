@@ -1,7 +1,8 @@
 // 議論まわりのAI呼び出し（React に依存しない部分）。
 import { callClaude, callChatGPT, callGemini } from "../api";
 import { callProxyClaude, callProxyChatGPT, callProxyGemini } from "../apiProxy";
-import { SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
+import { CRITIC_MODEL, SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
+import { createAliases, restoreNames } from "./anonymize";
 import { shouldSummarize } from "./fileParser";
 import { buildCombinedSummaryInput, buildCritiqueInput, buildVerdictInput } from "./analysisPrompts";
 import { sanitizeCritique, sanitizeRolling, sanitizeVerdict } from "./discussionRecord";
@@ -44,6 +45,9 @@ export async function askPanelModel(modelId, viaProxy, call) {
     return done({ text: partial, error: e.message });
   }
 }
+
+// 出力は短い JSON だが、Claude は思考の分も上限に含まれるので余裕を持たせる。
+const CRITIC_MAX_TOKENS = 4000;
 
 const ATTACHMENT_SUMMARY_SYSTEM =
   "あなたは資料を議論用に要約するアシスタントです。重要な数値・固有名詞・主張は省略せず、引用可能な形で簡潔にまとめます。";
@@ -177,14 +181,20 @@ export async function generateDetailedAnalysis(apiKey, authToken, viaProxy, allR
   };
 }
 
-const parseJson = (text) => JSON.parse(text.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim());
+// 前置きやコードブロックが付いていても、最初の { から最後の } までを読む。
+const parseJson = (text) => JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+
+// 裁定・検証に、どのAIの発言かを伏せて渡すための呼び名。
+const aliasesFor = ({ topic, rounds, constitution, profile }) =>
+  createAliases([topic, constitution, profile, ...rounds.map((r) => r.userIntervention)]);
 
 // "最終ジャッジ": resolve each disagreement and produce a single recommendation
 // with confidence — Fugu's "one answer" deliverable, but with the reasoning and
 // the underlying debate kept visible. `input` は buildVerdictInput の引数。
 export async function generateFinalVerdict(apiKey, authToken, viaProxy, input, sessionId) {
-  const text = await callGPTMini(apiKey, authToken, viaProxy, finalVerdictPromptText, buildVerdictInput(input), sessionId, input.rounds.length);
-  const verdict = sanitizeVerdict(parseJson(text));
+  const aliases = aliasesFor(input);
+  const text = await callGPTMini(apiKey, authToken, viaProxy, finalVerdictPromptText, buildVerdictInput({ ...input, aliases }), sessionId, input.rounds.length);
+  const verdict = restoreNames(sanitizeVerdict(parseJson(text)), aliases);
   if (!verdict) throw new Error("Invalid verdict format");
   return verdict;
 }
@@ -193,11 +203,27 @@ export async function generateFinalVerdict(apiKey, authToken, viaProxy, input, s
 // strongest objection from the debate and judges whether the recommendation
 // survives. Makes the rigor visible — something a hidden one-shot answer can't
 // show. Returns null on failure so the verdict still renders without it.
-export async function generateVerdictCritique(apiKey, authToken, viaProxy, input, sessionId) {
-  try {
-    const text = await callGPTMini(apiKey, authToken, viaProxy, finalVerdictCritiquePromptText, buildCritiqueInput(input), sessionId, input.rounds.length);
-    return sanitizeCritique(parseJson(text));
-  } catch {
-    return null;
+//
+// 裁定と同じ会社のモデルに検証させないため Claude に頼む。使えないときだけ裁定役が
+// 代わり、どちらが検証したかを `by` に残して画面に出す。
+export async function generateVerdictCritique(keys, authToken, viaProxy, input, sessionId) {
+  const aliases = aliasesFor(input);
+  const user = buildCritiqueInput({ ...input, aliases });
+  const turn = input.rounds.length;
+  const critics = [
+    ["claude", () => callPanelModel("claude", viaProxy, {
+      authToken, keys, tag: CRITIC_MODEL, sys: finalVerdictCritiquePromptText, user, onChunk: () => {},
+      sessionId, turn, nativeSearch: false, opts: { maxTokens: CRITIC_MAX_TOKENS },
+    })],
+    ["chatgpt", () => callGPTMini(keys.chatgpt, authToken, viaProxy, finalVerdictCritiquePromptText, user, sessionId, turn)],
+  ].filter(([id]) => viaProxy || keys[id]);
+  for (const [by, ask] of critics) {
+    try {
+      const critique = sanitizeCritique({ ...parseJson(await ask()), by });
+      if (critique) return restoreNames(critique, aliases);
+    } catch {
+      // 次の検証役に任せる。全員失敗したら検証なしで裁定だけを出す。
+    }
   }
+  return null;
 }

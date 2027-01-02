@@ -1,5 +1,6 @@
 // 要約・裁定・ストレステストに渡す入力の組み立て（純粋関数）。
 import { formatSummaryForCompression } from "../prompt";
+import { hideNames } from "./anonymize";
 import { formatInterventions, formatRoundMessages, formatTranscript, hasText, modelName } from "./transcript";
 
 const JSON_ONLY = "JSON形式で出力してください。";
@@ -41,15 +42,19 @@ function buildUserCriteria({ rounds, constitution, profile }) {
   return blocks.filter(([, text]) => text).map(([title, text]) => `【${title}】\n${text}\n\n`).join("");
 }
 
-export function buildVerdictInput({ topic, rounds, personas, constitution, profile, priorObjection }) {
+// aliases（lib/anonymize.js）を渡すと、どのAIの発言かを伏せる。
+const hiddenTranscript = (rounds, personas, aliases) =>
+  hideNames(formatTranscript(rounds, personas, aliases), aliases);
+
+export function buildVerdictInput({ topic, rounds, personas, constitution, profile, priorObjection, aliases = null }) {
   // 再判定: ストレステストで出た反論を差し戻し、正面から扱わせる。
-  const objection = typeof priorObjection === "string" ? priorObjection.trim() : "";
+  const objection = typeof priorObjection === "string" ? hideNames(priorObjection.trim(), aliases) : "";
   const rebuttal = objection
     ? `\n\n【前回の推奨に出た最も強い反論（必ず正面から扱うこと）】\n${objection}\nこの反論に逃げず応答すること。推奨を維持するなら反論への反証を根拠に示し、覆るなら結論自体を見直して、改めて最も妥当な単一の推奨を導いてください。`
     : "";
-  return `【議題】${topic}\n\n${buildUserCriteria({ rounds, constitution, profile })}${formatTranscript(rounds, personas)}${rebuttal}\n\n${JSON_ONLY}`;
+  return `【議題】${topic}\n\n${buildUserCriteria({ rounds, constitution, profile })}${hiddenTranscript(rounds, personas, aliases)}${rebuttal}\n\n${JSON_ONLY}`;
 }
 
-export function buildCritiqueInput({ topic, rounds, personas, constitution, profile, recommendation }) {
-  return `【議題】${topic}\n\n${buildUserCriteria({ rounds, constitution, profile })}【検証対象の最終推奨】\n${recommendation}\n\n【議論の記録】\n${formatTranscript(rounds, personas)}\n\n${JSON_ONLY}`;
+export function buildCritiqueInput({ topic, rounds, personas, constitution, profile, recommendation, aliases = null }) {
+  return `【議題】${topic}\n\n${buildUserCriteria({ rounds, constitution, profile })}【検証対象の最終推奨】\n${hideNames(recommendation, aliases)}\n\n【議論の記録】\n${hiddenTranscript(rounds, personas, aliases)}\n\n${JSON_ONLY}`;
 }

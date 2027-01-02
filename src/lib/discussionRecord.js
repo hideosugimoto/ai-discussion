@@ -18,8 +18,13 @@ export function sanitizeCritique(c) {
     strongestObjection: str(c.strongestObjection),
     weakness: str(c.weakness),
     fix: str(c.fix),
+    ...(AI_IDS.includes(c.by) ? { by: c.by } : {}), // 検証したAI
   };
 }
+
+// 再ジャッジに差し戻す反論の文面。
+export const objectionOf = (critique) =>
+  [critique.strongestObjection, critique.weakness].filter(Boolean).join(" / ");
 
 // 生成失敗の表示（error: true）は保存対象にしない。
 export function sanitizeVerdict(v) {

@@ -1,4 +1,11 @@
 import HelpHint from "./HelpHint";
+import { labelFor } from "../constants";
+import { CRITIC_MODEL, SUMMARY_MODEL } from "../models.config";
+import { objectionOf } from "../lib/discussionRecord";
+import { modelName } from "../lib/transcript";
+
+const JUDGE = labelFor(SUMMARY_MODEL);
+const CRITIC = `Claude ${labelFor(CRITIC_MODEL)}`;
 
 // "最終ジャッジ": the single, decisive recommendation distilled from the debate —
 // Fugu's "one answer" deliverable, but each contested point is resolved with a
@@ -37,6 +44,7 @@ function StressTest({ critique, onRejudge, loading }) {
       <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap", marginBottom:6 }}>
         <span style={{ fontSize:12, fontWeight:700, color:"var(--text)" }}>🧪 反対意見ストレステスト</span>
         <span style={{ fontSize:11.5, fontWeight:700, color:s.color }}>{s.label}</span>
+        {critique.by && <span style={{ fontSize:11, color:"var(--text3)" }}>検証: {modelName(critique.by)}</span>}
       </div>
       {critique.strongestObjection && <div style={{ fontSize:12, color:"var(--text2)", lineHeight:1.6 }}>最強の反論: {critique.strongestObjection}</div>}
       {critique.weakness && <div style={{ fontSize:12, color:"var(--text2)", lineHeight:1.6 }}>最も脆い前提: {critique.weakness}</div>}
@@ -44,7 +52,7 @@ function StressTest({ critique, onRejudge, loading }) {
       {needsRejudge && onRejudge && (
         <div style={{ marginTop:10, paddingTop:10, borderTop:`1px dashed ${s.bd}` }}>
           <button onClick={onRejudge} disabled={loading}
-            title="この反論を判定材料に差し戻し、結論を出し直します（GPT-6 Luna 使用、約0.001ドル）"
+            title={`この反論を判定材料に差し戻し、結論を出し直します（${JUDGE} が裁定し、${CRITIC} が検証）`}
             style={{ background:isOverturn?"var(--error)":"none", border:`1px solid ${isOverturn?"var(--error)":s.bd}`, borderRadius:8, padding:"7px 14px", color:isOverturn?"#fff":s.color, cursor:loading?"wait":"pointer", fontSize:12, fontWeight:700, opacity:loading?0.6:1 }}>
             {loading ? "再判定中…" : isOverturn ? "🔁 反論を踏まえて再ジャッジ" : "🔁 反論で補強して再判定"}
           </button>
@@ -69,7 +77,7 @@ export default function FinalVerdict({ verdict, loading, onGenerate, onSaveImage
           🏛️ 結論を決める（最終ジャッジ）
         </button>
         <HelpHint style={{ marginTop:6 }}>
-          3者の議論から“1つの結論”に決めます。各対立点を妥当性・確度つきで判定（GPT-6 Luna 使用、約0.001ドル）。中立まとめが「整理」なのに対し、こちらは「裁定」。Fuguと違い、根拠と議論はすべて見えたままです
+          3者の議論から“1つの結論”に決めます。{JUDGE} がどのAIの発言かを伏せて各対立点を判定し、別会社の {CRITIC} が反論をぶつけて検証します。中立まとめが「整理」なのに対し、こちらは「裁定」。Fuguと違い、根拠と議論はすべて見えたままです
         </HelpHint>
       </div>
     );
@@ -84,7 +92,7 @@ export default function FinalVerdict({ verdict, loading, onGenerate, onSaveImage
   }
 
   return (
-    <div style={{ background:"var(--surface)", border:"2px solid var(--accent)", borderRadius:12, marginBottom:20, overflow:"hidden" }}>
+    <div style={{ background:"var(--surface)", border:"2px solid var(--accent)", borderRadius:12, marginBottom:20, overflow:"hidden" }} id="final-verdict">
       <div style={{ display:"flex", alignItems:"center", gap:10, padding:"12px 16px", background:"var(--accent-bg)", flexWrap:"wrap" }}>
         <span style={{ fontSize:14, fontWeight:700, color:"var(--text)" }}>🏛️ 最終ジャッジ</span>
         <ConfBadge value={verdict.confidence} />
@@ -138,7 +146,7 @@ export default function FinalVerdict({ verdict, loading, onGenerate, onSaveImage
           <StressTest
             critique={verdict.critique}
             loading={loading}
-            onRejudge={onGenerate ? () => onGenerate([verdict.critique.strongestObjection, verdict.critique.weakness].filter(Boolean).join(" / ")) : undefined}
+            onRejudge={onGenerate ? () => onGenerate(objectionOf(verdict.critique)) : undefined}
           />
         )}
 
