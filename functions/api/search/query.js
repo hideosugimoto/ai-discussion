@@ -9,6 +9,7 @@
 // searches are not billed.
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
+import { countMonthlySearches } from "../_lib_search_quota.js";
 import { calcSearchCostMicro } from "../../../src/models.config.js";
 import { resolveProviderForType } from "./_providers/index.js";
 
@@ -33,19 +34,6 @@ async function checkUsageLimit(db, userId, limitMicro) {
     .first();
   const total = result?.total || 0;
   return { totalMicro: total, exceeded: total >= limitMicro };
-}
-
-// Count this month's recorded searches for the user, used to apply the
-// provider's monthly free tier before charging.
-async function countMonthlySearches(db, userId) {
-  const yearMonth = new Date().toISOString().slice(0, 7);
-  const row = await db
-    .prepare(
-      "SELECT COUNT(*) as n FROM usage_monthly WHERE user_id = ? AND year_month = ? AND model = 'web_search'"
-    )
-    .bind(userId, yearMonth)
-    .first();
-  return row?.n || 0;
 }
 
 // Record a billable (or free-tier, cost 0) search across the usage tables.
@@ -128,18 +116,22 @@ async function runSearches(queries, env) {
 }
 
 // Bill one usage row per successful grounding call, priced by that call's
-// provider; free tier applied against the combined monthly count.
+// provider. The free tier is the operator's, so it is counted across all users.
 async function billSearches(db, userId, sessionId, ok, latencyMs) {
-  const priorCount = await countMonthlySearches(db, userId);
-  for (let i = 0; i < ok.length; i++) {
-    const providerName = ok[i].provider;
-    const costMicro = calcSearchCostMicro(providerName, priorCount + i);
+  const names = ok.map((r) => r.provider);
+  const prior = Object.fromEntries(await Promise.all(
+    [...new Set(names)].map(async (name) => [name, await countMonthlySearches(db, name)])
+  ));
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const usedInThisCall = names.slice(0, i).filter((n) => n === name).length;
+    const costMicro = calcSearchCostMicro(name, prior[name] + usedInThisCall);
     try {
-      await recordSearch(db, userId, providerName, costMicro);
+      await recordSearch(db, userId, name, costMicro);
     } catch {
       // Degraded: return results even if a billing write fails (cap already gated).
     }
-    await logSearch(db, userId, sessionId, providerName, latencyMs, 1);
+    await logSearch(db, userId, sessionId, name, latencyMs, 1);
   }
 }
 
