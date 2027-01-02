@@ -1,3 +1,4 @@
+import { agreementTexts } from "./lib/agreements";
 import { formatInterventions, formatTranscript } from "./lib/transcript";
 
 const VALID_PRIORITIES = ["high", "medium", "low"];
@@ -12,7 +13,7 @@ export function buildActionPlanPrompt(topic, discussion, summaries) {
     .filter((s) => s && !s.error)
     .map((s, i) => {
       const parts = [];
-      if (s.agreements?.length) parts.push(`合意: ${s.agreements.map((a) => a.point).join(", ")}`);
+      if (s.agreements?.length) parts.push(`合意: ${agreementTexts(s.agreements).join(", ")}`);
       if (s.disagreements?.length) parts.push(`対立: ${s.disagreements.map((d) => d.point).join(", ")}`);
       if (s.unresolved?.length) parts.push(`未解決: ${s.unresolved.map((u) => u.point).join(", ")}`);
       return parts.length ? `Round ${i + 1}サマリー: ${parts.join(" / ")}` : "";

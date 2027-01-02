@@ -2,11 +2,12 @@
 import { callClaude, callChatGPT, callGemini } from "../api";
 import { callProxyClaude, callProxyChatGPT, callProxyGemini } from "../apiProxy";
 import { CRITIC_MODEL, SUMMARY_MAX_TOKENS, SUMMARY_MODEL } from "../models.config";
+import { normalizeAgreements } from "./agreements";
 import { createAliases, restoreNames } from "./anonymize";
 import { shouldSummarize } from "./fileParser";
 import { buildCombinedSummaryInput, buildCritiqueInput, buildVerdictInput } from "./analysisPrompts";
 import { sanitizeCritique, sanitizeRolling, sanitizeVerdict } from "./discussionRecord";
-import { formatTranscript } from "./transcript";
+import { formatTranscript, hasText } from "./transcript";
 import combinedSummaryPromptText from "../prompts/combined-summary.txt?raw";
 import detailedPromptText from "../prompts/detailed-analysis.txt?raw";
 import finalVerdictPromptText from "../prompts/final-verdict.txt?raw";
@@ -152,9 +153,10 @@ export async function generateCombinedSummary(apiKey, authToken, viaProxy, { top
   const obj = (v) => (v && typeof v === "object" ? v : {});
   const r = obj(parsed.round);
   const ro = obj(parsed.rolling);
+  const speakers = rounds.at(-1).messages.filter(hasText).map((m) => m.modelId);
   return {
     round: {
-      agreements: arr(r.agreements),
+      agreements: normalizeAgreements(r.agreements, speakers),
       disagreements: arr(r.disagreements),
       unresolved: arr(r.unresolved),
       positionChanges: arr(r.positionChanges),
@@ -162,7 +164,7 @@ export async function generateCombinedSummary(apiKey, authToken, viaProxy, { top
     },
     // どこまで反映したかを必ず持たせる。次の要約が失敗しても、未反映のラウンドを
     // 個別に補えるようにするため。
-    rolling: sanitizeRolling({ ...ro, throughRound: rounds.length }, rounds.length),
+    rolling: sanitizeRolling({ ...ro, agreements: normalizeAgreements(ro.agreements), throughRound: rounds.length }, rounds.length),
   };
 }
 

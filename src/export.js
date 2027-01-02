@@ -1,6 +1,7 @@
 import { MODELS } from "./constants";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { agreementTexts } from "./lib/agreements";
 import { modelName } from "./lib/transcript";
 import { missingSummaryText, summaryStatus } from "./lib/summaryStatus";
 
@@ -178,7 +179,7 @@ export function exportToMarkdown(topic, discussion, summaries, personas, verdict
       lines.push(`### 📊 サマリー`);
       if (summary.agreements?.length) {
         lines.push(`**合意点:**`);
-        summary.agreements.forEach((a) => lines.push(`- ${sanitize(a.point)}`));
+        agreementTexts(summary.agreements).forEach((t) => lines.push(`- ${sanitize(t)}`));
       }
       if (summary.disagreements?.length) {
         lines.push(`**対立点:**`);
@@ -249,7 +250,7 @@ export function exportToHtml(topic, discussion, summaries, personas, verdict, ac
     if (summary && !summary.error) {
       const sections = [];
       if (summary.agreements?.length) {
-        sections.push(`<div style="margin-bottom:8px"><strong style="color:#16a34a">合意点:</strong><ul style="margin:4px 0">${summary.agreements.map((a) => `<li>${sanitizeHtml(a.point)}</li>`).join("")}</ul></div>`);
+        sections.push(`<div style="margin-bottom:8px"><strong style="color:#16a34a">合意点:</strong><ul style="margin:4px 0">${agreementTexts(summary.agreements).map((t) => `<li>${sanitizeHtml(t)}</li>`).join("")}</ul></div>`);
       }
       if (summary.disagreements?.length) {
         sections.push(`<div style="margin-bottom:8px"><strong style="color:#b91c1c">対立点:</strong><ul style="margin:4px 0">${summary.disagreements.map((d) => `<li>${sanitizeHtml(d.point)}</li>`).join("")}</ul></div>`);

@@ -3,6 +3,7 @@ import { MODELS } from "../constants";
 import StanceMap from "./StanceMap";
 import RoundTimeline from "./RoundTimeline";
 import DisagreementMatrix from "./DisagreementMatrix";
+import { agreementTexts } from "../lib/agreements";
 import { pts, trend as trendOf, positionChanges } from "../lib/consensus";
 
 const aiName = (id) => MODELS.find((m) => m.id === id)?.name || id || "";
@@ -42,7 +43,7 @@ export default function ConsensusCard({ summary, summaries, roundCount, conclusi
   const [open, setOpen] = useState(true);
   if (!summary) return null;
 
-  const agreements = pts(summary.agreements);
+  const agreements = agreementTexts(summary.agreements);
   const disagreements = pts(summary.disagreements);
   const unresolved = pts(summary.unresolved);
   const trend = trendOf(summaries);
