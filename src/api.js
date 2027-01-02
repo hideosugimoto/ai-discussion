@@ -76,7 +76,7 @@ export async function callClaude(apiKey, model, sys, user, onChunk, signal, user
       "anthropic-dangerous-direct-browser-access": "true",
     },
     body: JSON.stringify(body),
-  }, { signal, onChunk, label: "Claude" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "Claude" });
 }
 
 export async function validateClaude(apiKey) {
@@ -120,7 +120,7 @@ async function callChatGPTResponses(apiKey, model, sys, user, onChunk, signal, o
       input: user,
       tools: [{ type: "web_search" }],
     }),
-  }, { signal, onChunk, label: "OpenAI" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "OpenAI" });
 }
 
 export async function callChatGPT(apiKey, model, sys, user, onChunk, signal, nativeSearch, opts) {
@@ -135,7 +135,7 @@ export async function callChatGPT(apiKey, model, sys, user, onChunk, signal, nat
       // OpenAI auto-caches matching prompt prefixes (50% input cost reduction)
       messages: [{ role: "system", content: sys }, { role: "user", content: user }],
     }),
-  }, { signal, onChunk, label: "OpenAI" });
+  }, { signal, onChunk, onSource: opts?.onSource, label: "OpenAI" });
 }
 
 export async function validateChatGPT(apiKey) {
@@ -171,7 +171,7 @@ export async function callGemini(apiKey, model, sys, user, onChunk, signal, nati
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     },
-    { signal, onChunk, label: "Gemini" },
+    { signal, onChunk, onSource: opts?.onSource, label: "Gemini" },
   );
 }
 

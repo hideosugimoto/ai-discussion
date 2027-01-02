@@ -2,6 +2,7 @@ import { MODELS } from "./constants";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { agreementTexts } from "./lib/agreements";
+import { lacksSources, NO_SOURCES_TEXT, roundSearchText, sanitizeLinks } from "./lib/sources";
 import { modelName } from "./lib/transcript";
 import { missingSummaryText, summaryStatus } from "./lib/summaryStatus";
 
@@ -93,6 +94,23 @@ function actionPlanHtml(plan) {
   return `<section style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:16px;margin-bottom:20px">${parts.join("")}</section>`;
 }
 
+// URL の括弧は Markdown のリンクを途中で閉じてしまうので符号化する。
+const markdownUrl = (url) => url.replace(/[()<>\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+
+function sourcesMarkdown(label, sources) {
+  const links = sanitizeLinks(sources);
+  return links.length
+    ? ["", `**${label}:**`, ...links.map((s) => `- [${sanitize(s.title).replace(/\s+/g, " ")}](${markdownUrl(s.url)})`), ""]
+    : [];
+}
+
+function sourcesHtml(label, sources) {
+  const links = sanitizeLinks(sources);
+  if (!links.length) return "";
+  const items = links.map((s) => `<li><a href="${sanitizeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${sanitizeHtml(s.title)}</a></li>`);
+  return `<div style="margin-top:8px;font-size:12px;overflow-wrap:anywhere"><strong>${label}:</strong><ul style="margin:4px 0">${items.join("")}</ul></div>`;
+}
+
 // 調査モードの成果物。レポート本文と、その根拠になった台帳をそのまま出す。
 // エクスポートに含めないと、作った調査結果がアプリの外に持ち出せない。
 function researchMarkdown(research) {
@@ -171,8 +189,14 @@ export function exportToMarkdown(topic, discussion, summaries, personas, verdict
       if (msg.text) lines.push(sanitize(msg.text));
       if (msg.error) lines.push(`*エラー: ${sanitize(msg.error)}*`);
       else if (msg.stopped) lines.push(`*（途中で停止した発言です）*`);
+      lines.push(...sourcesMarkdown("出典", msg.sources));
+      if (lacksSources(msg)) lines.push("", `*🔎 ${NO_SOURCES_TEXT}*`);
       lines.push("");
     });
+
+    lines.push(...sourcesMarkdown("3AIに渡した出典", round.searchSources));
+    const searchText = roundSearchText(round);
+    if (searchText) lines.push(`*🔎 Web検索: ${searchText}*`, "");
 
     const summary = summaries[i];
     if (summary && !summary.error) {
@@ -236,6 +260,8 @@ export function exportToHtml(topic, discussion, summaries, personas, verdict, ac
         msg.text ? `<div class="md-body">${renderMarkdownHtml(msg.text)}</div>` : "",
         msg.error ? `<span style="color:#b91c1c">⚠ ${sanitizeHtml(msg.error)}</span>` : "",
         msg.stopped && !msg.error ? `<span style="color:#888">（途中で停止した発言です）</span>` : "",
+        sourcesHtml("出典", msg.sources),
+        lacksSources(msg) ? `<div style="color:#888;font-size:12px;margin-top:8px">🔎 ${NO_SOURCES_TEXT}</div>` : "",
       ].join("");
       const persona = personas?.[msg.modelId];
       const displayName = persona ? `${name}（${sanitizeHtml(persona)}）` : name;
@@ -269,12 +295,16 @@ export function exportToHtml(topic, discussion, summaries, personas, verdict, ac
       }
     }
 
+    const searchText = roundSearchText(round);
+    const searchHtml = sourcesHtml("3AIに渡した出典", round.searchSources)
+      + (searchText ? `<div style="color:#888;font-size:12px;margin-top:8px">🔎 Web検索: ${searchText}</div>` : "");
+
     const missing = missingSummaryText(summaryStatus(round, summary));
     if (missing) summaryHtml = `<div style="color:#888;font-size:13px;margin-top:8px">📊 ${missing}</div>`;
 
     return `<section style="margin-bottom:32px">
       <h2 style="font-size:16px;color:#444;border-bottom:1px solid #e0e0e0;padding-bottom:8px;margin-bottom:16px">Round ${i + 1}</h2>
-      ${intervention}${messages}${summaryHtml}
+      ${intervention}${messages}${searchHtml}${summaryHtml}
     </section>`;
   }).join("");
 

@@ -59,7 +59,7 @@ describe("readStreamEvent", () => {
 
   it("対象外のイベントは無視する", () => {
     for (const j of [null, {}, { type: "ping" }, { usage: { prompt_tokens: 1 }, choices: [] }]) {
-      expect(readStreamEvent(j)).toEqual({ text: "", end: false, truncated: false, error: "" });
+      expect(readStreamEvent(j)).toEqual({ text: "", sources: [], end: false, truncated: false, error: "" });
     }
   });
 });

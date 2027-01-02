@@ -11,6 +11,7 @@ import {
   askPanelModel, callGPTMini, callPanelModel, ensureAttachmentSummaries, generateCombinedSummary,
   generateDetailedAnalysis, generateFinalVerdict, generateSearchQueries, generateVerdictCritique,
 } from "../lib/discussionAi";
+import { withSafeSources } from "../lib/sources";
 import { buildDataJson, objectionOf, sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "../lib/discussionRecord";
 import { canCreateSummary, summaryStatus } from "../lib/summaryStatus";
 import { hasText, isIncomplete, settleRound } from "../lib/transcript";
@@ -295,6 +296,7 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
         turn: roundNum,
         userParts: splitsPrefix ? { cachePrefix: userCachePrefix, variable: userVariable } : undefined,
         nativeSearch: useNativeThisRound,
+        search: useNativeThisRound ? "native" : searchContext ? "shared" : "none",
       });
     }));
   };
@@ -611,7 +613,11 @@ export default function useDiscussion({ keys, topic, profile, mode, discussionMo
   const loadFromHistory = (item, setTopic, setDiscussionMode, setPersonas, setConclusionTarget, setAttachments) => {
     if (!item?.topic || !Array.isArray(item.discussion)) return;
     setTopic(item.topic.slice(0, 2000));
-    const rounds = item.discussion.map((r) => ({ ...settleRound(r), searchSources: sanitizeSources(r?.searchSources) }));
+    const rounds = item.discussion.map(settleRound).map((r) => ({
+      ...r,
+      messages: r.messages.map(withSafeSources),
+      searchSources: sanitizeSources(r.searchSources),
+    }));
     beginSession();
     setDiscussion(rounds);
     // null は「要約を生成中」の印。復元した議論で続きが届くことはないので外す。

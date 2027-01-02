@@ -7,6 +7,7 @@ import SuggestedQuestions from "./components/SuggestedQuestions";
 import { saveSettings } from "./storage";
 import { authErrorMessage } from "./authErrors";
 import NoticeBanner from "./components/NoticeBanner";
+import { wantsEvidence } from "./lib/sources";
 import RoundSection from "./components/RoundSection";
 import useKeyValidation from "./hooks/useKeyValidation";
 import { downloadMarkdown, downloadHtml } from "./export";
@@ -207,6 +208,9 @@ export default function App() {
     await startDiscussion();
   };
 
+  // 調査モードは常に検索し、中立まとめは検索しないので案内しない。
+  const suggestSearch = auth.isPremium && searchMode === "off" && !!topic.trim()
+    && discussionMode !== "research" && discussionMode !== "conclusion" && wantsEvidence(topic, discussionMode);
   const canAutoRun = discussionMode !== "research" && discussionMode !== "conclusion";
   // 完走したら結論の位置へ移動する。裁定が描画された後に動くよう effect で行う。
   const [autoRunsDone, setAutoRunsDone] = useState(0);
@@ -483,6 +487,15 @@ export default function App() {
               disabled={running}
               summaryMode={summaryMode} setSummaryMode={setSummaryMode}
             />
+            {suggestSearch && (
+              <div role="note" style={{ padding:"8px 12px", borderTop:"1px solid var(--border)", display:"flex", alignItems:"center", gap:10, flexWrap:"wrap", fontSize:12, color:"var(--text2)", lineHeight:1.6 }}>
+                <span style={{ flex:"1 1 240px" }}>🔎 Web検索がオフです。このままだとAIの記憶だけで答えるため、出典が付きません。</span>
+                <button onClick={() => setSearchMode("native")} title="各AIが自分で検索し、発言ごとに出典リンクが付きます。検索の分だけ利用枠の消費が増えます"
+                  style={{ minHeight:36, padding:"6px 14px", background:"none", border:"1px solid var(--accent-bd)", borderRadius:18, color:"var(--accent-light)", cursor:"pointer", fontSize:12, fontWeight:600 }}>
+                  検索をオンにする（消費は増えます）
+                </button>
+              </div>
+            )}
             <div style={{ padding:"8px 12px", borderTop:"1px solid var(--border)", display:"flex", justifyContent:"space-between", alignItems:"center", gap:8, flexWrap:"wrap" }}>
               <span style={{ fontSize:11, color:profile.trim()?"var(--success)":"var(--text3)" }}>{profile.trim()?"👤 プロフィールあり":"👤 なし"}</span>
               <div style={{ display:"flex", gap:8, alignItems:"center", justifyContent:"flex-end", flexWrap:"wrap", marginLeft:"auto" }}>

@@ -2,6 +2,8 @@ import { useState, useRef, useLayoutEffect } from "react";
 import { MODELS } from "../constants";
 import ModelBadge from "./ModelBadge";
 import Markdown from "./Markdown";
+import SourceList from "./SourceList";
+import { lacksSources, NO_SOURCES_TEXT } from "../lib/sources";
 import { isIncomplete } from "../lib/transcript";
 
 const FALLBACK_MODEL = { name:"?", color:"var(--text2)", dimColor:"var(--border)", bg:"var(--surface)", icon:"?" };
@@ -73,6 +75,8 @@ export default function MessageBubble({ msg, isNew, persona, stance, onRetry }) 
           ? <span style={{ color:"var(--error)" }}>⚠ {msg.error}</span>
           : <span style={{ color:"var(--text3)", animation:"pulse 1.2s infinite" }}>考えています...</span>
         }
+        {!msg.loading && <SourceList label="このAIが検索で見つけた出典" sources={msg.sources} />}
+        {lacksSources(msg) && <div style={{ marginTop:10, fontSize:11, color:"var(--text3)" }}>🔎 {NO_SOURCES_TEXT}</div>}
         {incomplete && (msg.text || onRetry) && (
           <div style={{ marginTop:10, display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
             {msg.text && (
