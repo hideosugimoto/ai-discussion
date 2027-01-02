@@ -106,9 +106,9 @@ describe("要約の生成", () => {
 });
 
 describe("ストレステストの指示", () => {
-  it("推奨を覆す反論に限り、判定は反論を書いた後に出させる", () => {
+  it("推奨を覆す反論に限り、根拠の引用→反論→判定の順に書かせる", () => {
     expect(critiquePrompt).toContain("推奨どおりに行動すべきでない理由");
-    const order = ["weakness", "strongestObjection", "survives", "fix"].map((k) => critiquePrompt.indexOf(`"${k}":`));
+    const order = ["weakness", "basis", "strongestObjection", "survives", "fix"].map((k) => critiquePrompt.indexOf(`"${k}":`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });
