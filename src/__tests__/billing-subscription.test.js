@@ -92,6 +92,16 @@ describe("加入", () => {
     expect(t.user()).toMatchObject({ plan: "plus", sub: "sub_2" });
   });
 
+  it("顧客が二重に作られても、支払った側の顧客で記録し、解約が反映される", async () => {
+    t.given("free", null);
+    t.stripeHas("sub_1", "active");
+    await t.deliver(t.event("checkout.session.completed", { ...signup("sub_1"), customer: "cus_other" }));
+    expect(t.user()).toMatchObject({ plan: "premium", anchor: "2027-01-10 00:00:00" });
+    t.stripeHas("sub_1", "canceled");
+    await t.deliver(t.event("customer.subscription.deleted", { id: "sub_1", customer: "cus_other" }));
+    expect(t.user().plan).toBe("free");
+  });
+
   it("Stripe に接続できなくても使え、契約中の人の契約は動かさない", async () => {
     t.given("free", null);
     t.state.stripeDown = true;

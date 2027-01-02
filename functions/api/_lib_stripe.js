@@ -71,9 +71,11 @@ export async function syncSubscription(env, customerId, subscriptionId) {
   await saveAnchor(env, customerId, sub);
 }
 
-const assignSubscription = (env, userId, subscriptionId, plan) =>
-  env.DB.prepare("UPDATE users SET plan = ?, stripe_subscription_id = ?, updated_at = datetime('now') WHERE id = ?")
-    .bind(plan, subscriptionId, userId)
+// The customer is stored with its subscription: two first checkouts started at
+// once create two customers, and later events only match the pair that was paid.
+const assignSubscription = (env, { userId, customerId, subscriptionId, plan }) =>
+  env.DB.prepare("UPDATE users SET plan = ?, stripe_customer_id = COALESCE(?, stripe_customer_id), stripe_subscription_id = ?, updated_at = datetime('now') WHERE id = ?")
+    .bind(plan, customerId ?? null, subscriptionId, userId)
     .run();
 
 // A finished checkout makes its subscription the user's current one.
@@ -88,7 +90,7 @@ export async function startSubscription(env, { userId, customerId, subscriptionI
     // They have just paid, so open the plan from what the event says. Rethrowing
     // makes Stripe resend the event, which then settles it from the real state.
     if (user.plan === "free") {
-      await assignSubscription(env, userId, subscriptionId, plan);
+      await assignSubscription(env, { userId, customerId, subscriptionId, plan });
       await saveBillingAnchor(env.DB, { customerId, subscriptionId, anchorSeconds: createdSeconds });
     }
     throw e;
@@ -97,6 +99,6 @@ export async function startSubscription(env, { userId, customerId, subscriptionI
   // A late copy of an old checkout must not replace the subscription in use.
   const replaces = user.stripe_subscription_id && user.stripe_subscription_id !== subscriptionId;
   if (replaces && ENDED.has(sub.status)) return;
-  await assignSubscription(env, userId, subscriptionId, planFor(env, sub) ?? plan);
+  await assignSubscription(env, { userId, customerId, subscriptionId, plan: planFor(env, sub) ?? plan });
   await saveAnchor(env, customerId, sub);
 }
