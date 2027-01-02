@@ -1,7 +1,8 @@
 // Stripe webhook handler - processes subscription events and credit purchases
 // This endpoint is public (no JWT required, verified by Stripe signature)
 
-import { endOfCurrentMonth, usdToMicro } from "../_lib_billing.js";
+import { usdToMicro } from "../_lib_billing.js";
+import { getBillingPeriod, saveBillingAnchor } from "../_lib_period.js";
 
 async function verifyStripeSignature(payload, sigHeader, secret) {
   const encoder = new TextEncoder();
@@ -44,6 +45,24 @@ async function verifyStripeSignature(payload, sigHeader, secret) {
   if (!valid) return null;
 
   return JSON.parse(payload);
+}
+
+// The moment the subscription's billing month starts (unix seconds). The checkout
+// event does not carry it, so ask Stripe; if that fails, the event's own time is
+// close enough, and the next subscription event corrects it.
+async function fetchBillingAnchor(env, subscriptionId, fallback) {
+  try {
+    const res = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`Stripe ${res.status}`);
+    const anchor = (await res.json())?.billing_cycle_anchor;
+    return Number.isFinite(anchor) ? anchor : fallback;
+  } catch (e) {
+    console.error("[billing] could not read billing_cycle_anchor:", e?.message || e);
+    return fallback;
+  }
 }
 
 export async function onRequestPost(context) {
@@ -94,6 +113,11 @@ export async function onRequestPost(context) {
           )
             .bind(targetPlan, subscriptionId, userId)
             .run();
+          await saveBillingAnchor(env.DB, {
+            customerId: sub?.customer,
+            subscriptionId,
+            anchorSeconds: await fetchBillingAnchor(env, subscriptionId, event.created),
+          });
         }
       } else if (mode === "payment" && sub?.metadata?.purpose === "credit_topup") {
         // One-time credit purchase
@@ -101,7 +125,7 @@ export async function onRequestPost(context) {
         if (userId && paymentIntent) {
           const creditUsd = parseFloat(env.CREDIT_AMOUNT_USD || "2.00");
           const amountMicro = usdToMicro(creditUsd);
-          const expiresAt = endOfCurrentMonth();
+          const { end: expiresAt } = await getBillingPeriod(env.DB, userId);
           try {
             // UNIQUE constraint on stripe_payment_intent prevents double-credit
             // on webhook retries (in addition to KV idempotency above)
@@ -142,6 +166,10 @@ export async function onRequestPost(context) {
         )
           .bind(customerId)
           .run();
+      } else {
+        // Keeps the allowance aligned if Stripe moves the billing date, and
+        // fills it in for subscriptions older than schema-v11.
+        await saveBillingAnchor(env.DB, { customerId, subscriptionId: sub?.id, anchorSeconds: sub?.billing_cycle_anchor });
       }
       break;
     }

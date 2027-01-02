@@ -1,7 +1,7 @@
 // Create Stripe Checkout session for one-time credit purchase
 //
 // Premium / Plus users only. Adds CREDIT_AMOUNT_USD worth of usage to their
-// monthly limit, valid until end of the current UTC month.
+// monthly limit, valid until the end of the current billing period.
 
 export async function onRequestPost(context) {
   const { env, data } = context;

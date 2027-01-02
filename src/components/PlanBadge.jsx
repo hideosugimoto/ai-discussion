@@ -3,7 +3,14 @@ import HelpHint from "./HelpHint";
 // Premium / Plus active subscription badge with credit purchase + plan
 // management buttons. Rendered at the top of the page when user is logged
 // in and has a paid plan.
+const shortDate = (iso) => {
+  const d = new Date(iso ?? "");
+  return Number.isNaN(d.getTime()) ? "" : `${d.getMonth() + 1}/${d.getDate()}`;
+};
+
 export default function PlanBadge({ plan, usage, estimate, token, onCreditPurchase, usingOwnKeys }) {
+  const resetsOn = shortDate(usage?.period_end);
+  const creditExpiry = resetsOn ? `次のリセット（${resetsOn}）まで有効` : "次のリセットまで有効";
   const handleManagePlan = async () => {
     try {
       const res = await fetch("/api/billing/portal", {
@@ -28,7 +35,7 @@ export default function PlanBadge({ plan, usage, estimate, token, onCreditPurcha
           </span>
         ) : usage && (
           <span style={{ fontFamily:"monospace", fontSize:11, color:"var(--text2)" }}>
-            使用量: {(usage.usage_percent ?? 0).toFixed(0)}%
+            使用量: {(usage.usage_percent ?? 0).toFixed(0)}%{resetsOn && `（${resetsOn} にリセット）`}
           </span>
         )}
         {!usingOwnKeys && usage && estimate && (
@@ -41,7 +48,7 @@ export default function PlanBadge({ plan, usage, estimate, token, onCreditPurcha
         )}
         <button
           onClick={onCreditPurchase}
-          title="500円で月内クレジットを追加（購入月末まで有効）"
+          title={`500円でクレジットを追加（${creditExpiry}）`}
           style={{ padding:"3px 10px", border:"1px solid var(--accent-bd)", borderRadius:4, background:"var(--accent-bg)", color:"var(--accent-light)", cursor:"pointer", fontSize:11 }}
         >
           ＋クレジット
@@ -56,7 +63,7 @@ export default function PlanBadge({ plan, usage, estimate, token, onCreditPurcha
       </div>
       <div style={{ width:"100%", maxWidth:900, marginBottom:8 }}>
         <HelpHint>
-          「＋クレジット」= 月の上限を超えそうな時に 500円で追加（購入月末まで有効）／「プラン管理」= 解約・支払方法・領収書
+          「＋クレジット」= 月の上限を超えそうな時に 500円で追加（{creditExpiry}）／「プラン管理」= 解約・支払方法・領収書
         </HelpHint>
       </div>
     </>

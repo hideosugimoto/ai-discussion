@@ -3,6 +3,8 @@
 // File name starts with "_" so Cloudflare Pages Functions skips it from
 // routing. It's importable as a regular module.
 
+import { toSqlTime } from "./_lib_period.js";
+
 export function usdToMicro(usd) {
   return Math.round(usd * 1_000_000);
 }
@@ -19,13 +21,14 @@ export function basePlanLimitMicro(env, plan) {
 }
 
 // Sum of unexpired one-time credits for the user (microdollars).
-// Uses YYYY-MM-DD comparison so credits are valid through end of expiry day.
-export async function getActiveCreditsMicro(db, userId) {
-  const today = new Date().toISOString().slice(0, 10);
+// expires_at is the end of the billing period the credit was bought in
+// ('YYYY-MM-DD HH:MM:SS'). Credits sold before schema-v11 hold a bare date and
+// stay valid through the end of that day.
+export async function getActiveCreditsMicro(db, userId, now = Date.now()) {
   const row = await db.prepare(
-    "SELECT COALESCE(SUM(amount_micro), 0) as total FROM user_credits WHERE user_id = ? AND expires_at >= ?"
+    "SELECT COALESCE(SUM(amount_micro), 0) as total FROM user_credits WHERE user_id = ? AND (CASE WHEN length(expires_at) = 10 THEN expires_at || ' 23:59:59' ELSE expires_at END) > ?"
   )
-    .bind(userId, today)
+    .bind(userId, toSqlTime(now))
     .first();
   return row?.total || 0;
 }
@@ -35,15 +38,4 @@ export async function getEffectiveLimitMicro(db, env, userId, plan) {
   const base = basePlanLimitMicro(env, plan);
   const credits = await getActiveCreditsMicro(db, userId);
   return { base, credits, effective: base + credits };
-}
-
-// Compute the expiration date (YYYY-MM-DD) at the end of the current UTC month.
-// Used when granting a credit purchase.
-export function endOfCurrentMonth() {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth(); // 0-indexed
-  // Last day of THIS month = day 0 of NEXT month
-  const lastDay = new Date(Date.UTC(year, month + 1, 0));
-  return lastDay.toISOString().slice(0, 10);
 }

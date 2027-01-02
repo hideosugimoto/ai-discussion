@@ -1,9 +1,8 @@
 // Tests for pure helpers in functions/api/_lib_billing.js
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import {
   usdToMicro,
   basePlanLimitMicro,
-  endOfCurrentMonth,
 } from "../../functions/api/_lib_billing.js";
 
 describe("usdToMicro", () => {
@@ -39,41 +38,5 @@ describe("basePlanLimitMicro", () => {
   it("uses default when env vars are missing", () => {
     expect(basePlanLimitMicro({}, "premium")).toBe(3_000_000);
     expect(basePlanLimitMicro({}, "plus")).toBe(6_500_000);
-  });
-});
-
-describe("endOfCurrentMonth", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("returns last day of April for any day in April", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-04-15T10:00:00Z"));
-    expect(endOfCurrentMonth()).toBe("2026-04-30");
-  });
-
-  it("returns last day of February (non-leap year)", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2027-02-10T00:00:00Z"));
-    expect(endOfCurrentMonth()).toBe("2027-02-28");
-  });
-
-  it("returns last day of February (leap year 2028)", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2028-02-10T00:00:00Z"));
-    expect(endOfCurrentMonth()).toBe("2028-02-29");
-  });
-
-  it("returns Dec 31 for December", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-15T00:00:00Z"));
-    expect(endOfCurrentMonth()).toBe("2026-12-31");
-  });
-
-  it("works on the very last second of a month", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-04-30T23:59:59Z"));
-    expect(endOfCurrentMonth()).toBe("2026-04-30");
   });
 });

@@ -9,6 +9,7 @@
 // searches are not billed.
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
+import { checkUsageLimit, getBillingPeriod } from "../_lib_period.js";
 import { countMonthlySearches } from "../_lib_search_quota.js";
 import { calcSearchCostMicro } from "../../../src/models.config.js";
 import { resolveProviderForType } from "./_providers/index.js";
@@ -22,18 +23,6 @@ function json(body, status) {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-async function checkUsageLimit(db, userId, limitMicro) {
-  const yearMonth = new Date().toISOString().slice(0, 7);
-  const result = await db
-    .prepare(
-      "SELECT COALESCE(SUM(cost_micro), 0) as total FROM usage_monthly WHERE user_id = ? AND year_month = ?"
-    )
-    .bind(userId, yearMonth)
-    .first();
-  const total = result?.total || 0;
-  return { totalMicro: total, exceeded: total >= limitMicro };
 }
 
 // Record a billable (or free-tier, cost 0) search across the usage tables.
@@ -165,7 +154,7 @@ export async function onRequestPost(context) {
   // Monthly cap check (base + active credits). Same SUM the chat path uses, so
   // search spend and token spend share one budget.
   const { effective: limitMicro } = await getEffectiveLimitMicro(env.DB, env, user.sub, userPlan);
-  const usage = await checkUsageLimit(env.DB, user.sub, limitMicro);
+  const usage = await checkUsageLimit(env.DB, user.sub, limitMicro, await getBillingPeriod(env.DB, user.sub));
   if (usage.exceeded) {
     return json({
       error: "Monthly usage limit exceeded",

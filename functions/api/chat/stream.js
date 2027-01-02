@@ -1,6 +1,7 @@
 // AI proxy: SSE streaming with token usage tracking
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
+import { checkUsageLimit, getBillingPeriod } from "../_lib_period.js";
 import { refundPreDebit, settlementFor } from "../_lib_predebit.js";
 import { countMonthlySearches } from "../_lib_search_quota.js";
 import { applyUsageEvent, completeUsage, emptyUsage, usageCeiling, usageCostMicro } from "../_lib_stream_usage.js";
@@ -101,18 +102,6 @@ function validateRequest(body) {
     }
   }
   return null;
-}
-
-async function checkUsageLimit(db, userId, limitMicro) {
-  const yearMonth = new Date().toISOString().slice(0, 7);
-  const result = await db
-    .prepare(
-      "SELECT COALESCE(SUM(cost_micro), 0) as total FROM usage_monthly WHERE user_id = ? AND year_month = ?"
-    )
-    .bind(userId, yearMonth)
-    .first();
-  const total = result?.total || 0;
-  return { totalMicro: total, remaining: limitMicro - total, exceeded: total >= limitMicro };
 }
 
 // Pre-debit: insert estimated cost BEFORE API call to prevent race condition
@@ -351,7 +340,7 @@ export async function onRequestPost(context) {
 
   // Check monthly usage limit (base + active credits, in microdollars)
   const { effective: limitMicro } = await getEffectiveLimitMicro(env.DB, env, user.sub, userPlan);
-  const usage = await checkUsageLimit(env.DB, user.sub, limitMicro);
+  const usage = await checkUsageLimit(env.DB, user.sub, limitMicro, await getBillingPeriod(env.DB, user.sub));
   if (usage.exceeded) {
     return new Response(
       JSON.stringify({
