@@ -1,7 +1,7 @@
 // プラン経由の応答が、どう終わっても利用量の精算まで到達することを確かめる。
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { onRequestPost } from "../../functions/api/chat/stream.js";
-import { applyUsageEvent, completeUsage, emptyUsage, usageCostMicro } from "../../functions/api/_lib_stream_usage.js";
+import { applyUsageEvent, completeUsage, emptyUsage, usageCeiling, usageCostMicro } from "../../functions/api/_lib_stream_usage.js";
 
 const enc = new TextEncoder();
 const line = (o) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
@@ -80,10 +80,10 @@ describe("プラン経由の精算", () => {
     expect(t.cancelled()).toBe(true);
     expect(t.sql()).toMatch(LOGGED);
     expect(t.sql()).not.toMatch(REFUNDED);
-    // 入力は実測、出力は届いた本文から計算する。出力0で精算しない。
+    // 入力は実測、出力は見えない思考がありうるので、許した上限で計上する。
     const [input, output, cost] = t.reconciled();
     expect(input).toBe(900);
-    expect(output).toBeGreaterThan(0);
+    expect(output).toBe(1500);
     expect(cost).toBe(900 * 2 + output * 10);
   });
 
@@ -127,6 +127,12 @@ describe("利用量の読み取り", () => {
     const u = completeUsage({ ...emptyUsage(), receivedChars: 1200 }, { promptChars: 8000, nativeSearch: true });
     expect(u).toMatchObject({ inputTokens: 8000, searchCount: 1 });
     expect(u.outputTokens).toBeGreaterThan(1200);
+  });
+  it("利用者が検索中に離脱したら、許した検索回数と読み込み量の上限で計上する", () => {
+    const ceiling = usageCeiling({ outputTokens: 4000, nativeSearch: true, maxUses: 3, fetchTokens: 6000 });
+    const u = completeUsage({ ...emptyUsage(), inputTokens: 100 }, { promptChars: 8000, nativeSearch: true, ceiling });
+    expect(u).toMatchObject({ inputTokens: 100 + 3 * 16000, outputTokens: 4000, searchCount: 3 });
+    expect(usageCeiling({ outputTokens: 4000, nativeSearch: false, maxUses: 3 })).toEqual({ outputTokens: 4000, searches: 0, toolInputTokens: 0 });
   });
   it("確定した利用量は変えない", () => {
     const u = { ...emptyUsage(), inputTokens: 1, outputTokens: 2, receivedChars: 900, final: true };

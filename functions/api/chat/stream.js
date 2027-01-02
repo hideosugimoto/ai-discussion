@@ -2,7 +2,7 @@
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
 import { refundPreDebit, settlementFor } from "../_lib_predebit.js";
-import { applyUsageEvent, completeUsage, emptyUsage, usageCostMicro } from "../_lib_stream_usage.js";
+import { applyUsageEvent, completeUsage, emptyUsage, usageCeiling, usageCostMicro } from "../_lib_stream_usage.js";
 import {
   MODEL_PRICING,
   ANTHROPIC_EFFORT,
@@ -509,12 +509,16 @@ export async function onRequestPost(context) {
       const userChars = body.userParts && provider === "anthropic"
         ? body.userParts.cachePrefix.length + body.userParts.variable.length
         : body.message.length;
-      const billed = completeUsage(usage, { promptChars: body.system.length + userChars, nativeSearch });
-      const { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } = billed;
+      const ceiling = clientGone
+        ? usageCeiling({ outputTokens: outputLimit, nativeSearch, maxUses: body.searchMaxUses, fetchTokens: nativeFetch ? MAX_FETCH_CONTENT_TOKENS : 0 })
+        : null;
+      const billed = completeUsage(usage, { promptChars: body.system.length + userChars, nativeSearch, ceiling });
+      // The analytics log below keeps what was reported, not the billed bound.
+      const { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } = usage;
       if (settlementFor({ usage, forwardedBytes, clientGone }) === "refund") {
         await refundPreDebit(env.DB, { rowId: preDebitRowId, userId, estimatedMicro });
       } else {
-        await reconcileUsage(env.DB, preDebitRowId, inputTokens, outputTokens, usageCostMicro(model, billed, nativeSearch), estimatedMicro);
+        await reconcileUsage(env.DB, preDebitRowId, billed.inputTokens, billed.outputTokens, usageCostMicro(model, billed, nativeSearch), estimatedMicro);
       }
 
       // Analytics log (best-effort)

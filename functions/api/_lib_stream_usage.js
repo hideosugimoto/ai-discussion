@@ -95,18 +95,33 @@ export function applyUsageEvent(usage, parsed) {
 }
 
 // Fill in what an interrupted stream never reported, from what is known: the
-// prompt we sent and the text that came back. One token per character is on the
-// high side for Japanese, so an interrupted turn cannot be used to slip past
-// the monthly cap, while a short stop is not billed as a full-length answer.
-export function completeUsage(usage, { promptChars, nativeSearch }) {
+// prompt we sent and the text that came back (one token per character is on the
+// high side for Japanese).
+//
+// `ceiling` is passed when the CLIENT ended the stream. Hidden reasoning and
+// search results are invisible at that point, so any guess below what the call
+// was allowed to spend could be repeated to slip past the monthly cap; the call
+// is billed at its limits instead. An upstream failure is not in the client's
+// control and is billed on what arrived.
+export function completeUsage(usage, { promptChars, nativeSearch, ceiling = null }) {
   if (usage.final) return usage;
   const knownInput = usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens;
+  const input = knownInput > 0 ? usage.inputTokens : promptChars;
   return {
     ...usage,
-    inputTokens: knownInput > 0 ? usage.inputTokens : promptChars,
-    outputTokens: Math.max(usage.outputTokens, usage.receivedChars + HIDDEN_OUTPUT_ALLOWANCE),
-    searchCount: nativeSearch ? Math.max(usage.searchCount, 1) : usage.searchCount,
+    inputTokens: input + (ceiling?.toolInputTokens || 0),
+    outputTokens: Math.max(usage.outputTokens, usage.receivedChars + HIDDEN_OUTPUT_ALLOWANCE, ceiling?.outputTokens || 0),
+    searchCount: nativeSearch ? Math.max(usage.searchCount, ceiling?.searches || 1) : usage.searchCount,
   };
+}
+
+// The most a call may spend, for the `ceiling` above. Fetched pages are capped
+// by the request; the size of search results is not reported before the closing
+// usage, so SEARCH_RESULT_TOKENS is an assumption, not a measurement.
+const SEARCH_RESULT_TOKENS = 10_000;
+export function usageCeiling({ outputTokens, nativeSearch, maxUses, fetchTokens = 0 }) {
+  const searches = nativeSearch ? maxUses || 1 : 0;
+  return { outputTokens, searches, toolInputTokens: searches * (SEARCH_RESULT_TOKENS + fetchTokens) };
 }
 
 // Anthropic's input_tokens excludes cache tokens, so those are billed on top.
