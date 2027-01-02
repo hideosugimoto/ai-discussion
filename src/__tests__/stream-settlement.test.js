@@ -1,6 +1,7 @@
 // プラン経由の応答が、どう終わっても利用量の精算まで到達することを確かめる。
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { onRequestPost } from "../../functions/api/chat/stream.js";
+import { applyUsageEvent, completeUsage, emptyUsage, usageCostMicro } from "../../functions/api/_lib_stream_usage.js";
 
 const enc = new TextEncoder();
 const line = (o) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
@@ -42,7 +43,8 @@ async function call(onUpstream) {
     waitUntil: (p) => { background = p; },
   });
   const sql = () => db.writes.map((w) => w.sql).join("\n");
-  return { res, sql, done: () => background, cancelled: () => upstreamCancelled };
+  const reconciled = () => db.writes.find((w) => RECONCILED.test(w.sql))?.binds;
+  return { res, sql, reconciled, done: () => background, cancelled: () => upstreamCancelled };
 }
 
 const RECONCILED = /UPDATE usage_monthly SET input_tokens/;
@@ -56,8 +58,15 @@ describe("プラン経由の精算", () => {
     const t = await call((c) => { [START, TEXT, END].forEach((x) => c.enqueue(x)); c.close(); });
     expect(await t.res.text()).toContain("本文");
     await t.done();
-    expect(t.sql()).toMatch(RECONCILED);
+    expect(t.reconciled().slice(0, 3)).toEqual([900, 50, 900 * 2 + 50 * 10]);
     expect(t.sql()).toMatch(LOGGED);
+  });
+
+  it("上流が途中で落ちても、出力0で精算しない", async () => {
+    const t = await call((c) => { c.enqueue(START); c.enqueue(TEXT); setTimeout(() => c.error(new Error("reset")), 5); });
+    await t.res.text();
+    await t.done();
+    expect(t.reconciled()[1]).toBeGreaterThan(0);
   });
 
   it("ユーザーが途中で停止しても処理が最後まで進み、上流も止める", async () => {
@@ -70,9 +79,12 @@ describe("プラン経由の精算", () => {
     await expect(t.done()).resolves.toBeUndefined();
     expect(t.cancelled()).toBe(true);
     expect(t.sql()).toMatch(LOGGED);
-    // 出力量が分からないので、出力0で精算も返金もせず、見積もりを残す。
-    expect(t.sql()).not.toMatch(RECONCILED);
     expect(t.sql()).not.toMatch(REFUNDED);
+    // 入力は実測、出力は届いた本文から計算する。出力0で精算しない。
+    const [input, output, cost] = t.reconciled();
+    expect(input).toBe(900);
+    expect(output).toBeGreaterThan(0);
+    expect(cost).toBe(900 * 2 + output * 10);
   });
 
   describe("上流の無応答", () => {
@@ -85,5 +97,45 @@ describe("プラン経由の精算", () => {
       await t.done();
       expect(t.sql()).toMatch(REFUNDED);
     });
+  });
+});
+
+describe("利用量の読み取り", () => {
+  const read = (...events) => events.reduce(applyUsageEvent, emptyUsage());
+
+  it("ChatGPT 検索が出力上限で終わっても、実測を読み落とさない", () => {
+    const u = read({ type: "response.incomplete", response: { usage: { input_tokens: 3000, output_tokens: 4000 }, output: [{ type: "web_search_call" }, { type: "message" }] } });
+    expect(u).toMatchObject({ inputTokens: 3000, outputTokens: 4000, searchCount: 1, final: true });
+  });
+  it("Claude: 検索で増えた最終値を使い、無い項目は開始時の値を残す", () => {
+    const start = { type: "message_start", message: { usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30 } } };
+    expect(read(start)).toMatchObject({ inputTokens: 10, final: false });
+    expect(read(start, { type: "message_delta", usage: { output_tokens: 5, cache_creation_input_tokens: 99, server_tool_use: { web_search_requests: 2 } } }))
+      .toMatchObject({ inputTokens: 10, outputTokens: 5, cacheCreationTokens: 99, cacheReadTokens: 30, searchCount: 2, final: true });
+  });
+  it("ChatGPT", () => {
+    expect(read({ choices: [], usage: { prompt_tokens: 7, completion_tokens: 8, prompt_tokens_details: { cached_tokens: 3 } } }))
+      .toMatchObject({ inputTokens: 7, outputTokens: 8, cacheReadTokens: 3, final: true });
+  });
+  it("Gemini: 途中の累計は確定とみなさず、思考も出力に数える", () => {
+    const part = { candidates: [{ content: { parts: [{ text: "あい" }] } }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 2, thoughtsTokenCount: 4 } };
+    expect(read(part)).toMatchObject({ inputTokens: 9, outputTokens: 6, receivedChars: 2, final: false });
+    expect(read(part, { ...part, candidates: [{ finishReason: "STOP", groundingMetadata: {} }] })).toMatchObject({ searchCount: 1, final: true });
+  });
+
+  it("途中で終わったら、送った量と届いた量から補う", () => {
+    const u = completeUsage({ ...emptyUsage(), receivedChars: 1200 }, { promptChars: 8000, nativeSearch: true });
+    expect(u).toMatchObject({ inputTokens: 8000, searchCount: 1 });
+    expect(u.outputTokens).toBeGreaterThan(1200);
+  });
+  it("確定した利用量は変えない", () => {
+    const u = { ...emptyUsage(), inputTokens: 1, outputTokens: 2, receivedChars: 900, final: true };
+    expect(completeUsage(u, { promptChars: 8000, nativeSearch: true })).toEqual(u);
+  });
+  it("キャッシュは Claude だけ、検索料は検索を有効にしたときだけ加算する", () => {
+    const u = { ...emptyUsage(), inputTokens: 100, outputTokens: 10, cacheCreationTokens: 1000, searchCount: 1 };
+    expect(usageCostMicro("claude-sonnet-5-5", u, false)).toBe(100 * 2 + 10 * 10 + 1000 * 2 * 1.25);
+    expect(usageCostMicro("claude-sonnet-5-5", u, true)).toBe(100 * 2 + 10 * 10 + 1000 * 2 * 1.25 + 10000);
+    expect(usageCostMicro("gpt-6.2-sol", u, false)).toBe(100 * 2 + 10 * 10);
   });
 });

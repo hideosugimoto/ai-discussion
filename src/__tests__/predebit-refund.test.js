@@ -16,29 +16,19 @@ import {
 } from "../../functions/api/_lib_predebit.js";
 
 describe("settlementFor", () => {
-  it("reconciles whenever usage was reported", () => {
-    expect(settlementFor({ inputTokens: 10, outputTokens: 0, forwardedBytes: 0 })).toBe("reconcile");
-    expect(settlementFor({ inputTokens: 0, outputTokens: 7, forwardedBytes: 0 })).toBe("reconcile");
-    expect(settlementFor({ inputTokens: 10, outputTokens: 7, forwardedBytes: 900 })).toBe("reconcile");
-  });
+  const none = { inputTokens: 0, outputTokens: 0 };
 
-  it("refunds when nothing was delivered and nothing was measured", () => {
+  it("refunds only when nothing was delivered and nothing was measured", () => {
     // The 402 shape: upstream refused, so no bytes and no usage.
-    expect(settlementFor({ inputTokens: 0, outputTokens: 0, forwardedBytes: 0 })).toBe("refund");
+    expect(settlementFor({ usage: none, forwardedBytes: 0 })).toBe("refund");
   });
 
-  it("keeps the estimate when bytes reached the client but no usage was parsed", () => {
-    // Refunding here would make the proxy eat a cost it really incurred.
-    // Keeping it over-charges at most one request, and input/output tokens
-    // stay 0 on the row, so the anomaly is visible.
-    expect(settlementFor({ inputTokens: 0, outputTokens: 0, forwardedBytes: 1 })).toBe("keep");
-  });
-});
-
-describe("settlementFor when the client left mid-answer", () => {
-  it("keeps the estimate until an output count is known", () => {
-    expect(settlementFor({ inputTokens: 900, outputTokens: 0, forwardedBytes: 500, clientGone: true })).toBe("keep");
-    expect(settlementFor({ inputTokens: 900, outputTokens: 40, forwardedBytes: 500, clientGone: true })).toBe("reconcile");
+  it.each([
+    ["usage was reported", { usage: { inputTokens: 10, outputTokens: 0 }, forwardedBytes: 0 }],
+    ["bytes reached the client", { usage: none, forwardedBytes: 1 }],
+    ["the client left before the first byte", { usage: none, forwardedBytes: 0, clientGone: true }],
+  ])("bills when %s", (_name, args) => {
+    expect(settlementFor(args)).toBe("reconcile");
   });
 });
 

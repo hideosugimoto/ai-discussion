@@ -2,15 +2,12 @@
 
 import { getEffectiveLimitMicro } from "../_lib_billing.js";
 import { refundPreDebit, settlementFor } from "../_lib_predebit.js";
+import { applyUsageEvent, completeUsage, emptyUsage, usageCostMicro } from "../_lib_stream_usage.js";
 import {
   MODEL_PRICING,
   ANTHROPIC_EFFORT,
   detectProvider,
-  calcCostMicro,
   estimateMaxCostMicro,
-  calcSearchCostMicro,
-  nativeSearchPricingKey,
-  calcAnthropicCacheCostMicro,
   outputCeiling,
 } from "../../../src/models.config.js";
 
@@ -37,6 +34,17 @@ function createWatchdog() {
   };
   touch();
   return { signal: controller.signal, touch, clear };
+}
+
+// False when the client has disconnected, or has stopped reading for so long
+// that waiting on it would hold the upstream (and the settlement) open.
+async function sendToClient(writer, bytes) {
+  let timer;
+  const stalled = new Promise((resolve) => { timer = setTimeout(() => resolve(false), UPSTREAM_IDLE_MS); });
+  const sent = writer.write(bytes).then(() => true, () => false);
+  const ok = await Promise.race([sent, stalled]);
+  clearTimeout(timer);
+  return ok;
 }
 
 // Layer 4: Input validation
@@ -358,10 +366,11 @@ export async function onRequestPost(context) {
   // to follow the requested output ceiling, or a research/report call reserves
   // a panel-sized amount and the monthly cap can be raced past.
   const requestedMaxTokens = Number.isInteger(body.maxTokens) ? body.maxTokens : DEFAULT_OUTPUT_TOKENS;
-  const estimatedMicro = estimateMaxCostMicro(body.model, Date.now(), requestedMaxTokens);
+  const provider = detectProvider(body.model);
+  const outputLimit = provider === "anthropic" ? requestedMaxTokens : outputCeiling(requestedMaxTokens);
+  const estimatedMicro = estimateMaxCostMicro(body.model, Date.now(), outputLimit);
   const preDebitRowId = await preDebitUsage(env.DB, user.sub, body.model, estimatedMicro);
 
-  const provider = detectProvider(body.model);
   const sessionId = typeof body.sessionId === "string" ? body.sessionId.slice(0, 100) : null;
   const turnNumber = typeof body.turnNumber === "number" && Number.isInteger(body.turnNumber) && body.turnNumber > 0 && body.turnNumber <= 100 ? body.turnNumber : null;
   const apiCallStart = Date.now();
@@ -437,11 +446,7 @@ export async function onRequestPost(context) {
   context.waitUntil(
     (async () => {
       const reader = upstream.body.getReader();
-      let inputTokens = 0;
-      let outputTokens = 0;
-      let cacheCreationTokens = 0;
-      let cacheReadTokens = 0;
-      let nativeSearchCount = 0;
+      let usage = emptyUsage();
       let buffer = "";
       // Whether anything actually reached the client. Decides how a stream
       // that reported no usage settles (see settlementFor).
@@ -451,141 +456,65 @@ export async function onRequestPost(context) {
 
       try {
         while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          // Only upstream silence counts: the clock is stopped while the chunk
+          // is handed to the client below.
           watchdog.touch();
+          const { done, value } = await reader.read();
+          watchdog.clear();
+          if (done) break;
 
+          // Read usage BEFORE forwarding, so a client that disconnects on the
+          // final chunk cannot hide what that chunk reported.
           const chunk = decoder.decode(value, { stream: true });
           buffer += chunk;
-
-          // Forward raw SSE to client
-          const encoded = encoder.encode(chunk);
-          try {
-            await writer.write(encoded);
-          } catch {
-            clientGone = true;
-            break;
-          }
-          forwardedBytes += encoded.byteLength;
-
-          // Extract token usage from SSE events
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
-
           for (const line of lines) {
             if (!line.startsWith("data: ")) continue;
             const jsonStr = line.slice(6).trim();
             if (!jsonStr || jsonStr === "[DONE]") continue;
-
             try {
-              const parsed = JSON.parse(jsonStr);
-
-              // Anthropic usage. Cache tokens appear on message_start, but with
-              // native web search the agentic loop adds more (search results),
-              // and message_delta carries the final cumulative usage — so we
-              // refresh input/cache counts from message_delta when present.
-              // server_tool_use.web_search_requests is cumulative; take the max.
-              if (parsed.type === "message_start" && parsed.message?.usage) {
-                const u = parsed.message.usage;
-                inputTokens = u.input_tokens || 0;
-                cacheCreationTokens = u.cache_creation_input_tokens || 0;
-                cacheReadTokens = u.cache_read_input_tokens || 0;
-                if (u.server_tool_use?.web_search_requests) {
-                  nativeSearchCount = Math.max(nativeSearchCount, u.server_tool_use.web_search_requests);
-                }
-              }
-              if (parsed.type === "message_delta" && parsed.usage) {
-                outputTokens = parsed.usage.output_tokens || 0;
-                // Final cumulative cache/input counts (only present on tool turns;
-                // guard so plain streaming keeps the message_start values).
-                if (parsed.usage.input_tokens != null) inputTokens = parsed.usage.input_tokens;
-                if (parsed.usage.cache_creation_input_tokens != null) cacheCreationTokens = parsed.usage.cache_creation_input_tokens;
-                if (parsed.usage.cache_read_input_tokens != null) cacheReadTokens = parsed.usage.cache_read_input_tokens;
-                if (parsed.usage.server_tool_use?.web_search_requests) {
-                  nativeSearchCount = Math.max(nativeSearchCount, parsed.usage.server_tool_use.web_search_requests);
-                }
-              }
-
-              // OpenAI Chat Completions usage (stream_options.include_usage).
-              // prompt_tokens_details.cached_tokens is populated when auto-cache hits.
-              if (parsed.usage && parsed.usage.prompt_tokens) {
-                inputTokens = parsed.usage.prompt_tokens;
-                outputTokens = parsed.usage.completion_tokens || 0;
-                cacheReadTokens = parsed.usage.prompt_tokens_details?.cached_tokens || 0;
-              }
-
-              // OpenAI Responses API usage (native search). Final usage and the
-              // web_search tool calls arrive together on response.completed.
-              if (parsed.type === "response.completed" && parsed.response?.usage) {
-                inputTokens = parsed.response.usage.input_tokens || 0;
-                outputTokens = parsed.response.usage.output_tokens || 0;
-                cacheReadTokens = parsed.response.usage.input_tokens_details?.cached_tokens || 0;
-                const outputs = parsed.response.output || [];
-                nativeSearchCount = outputs.filter((o) => String(o.type || "").includes("web_search")).length;
-              }
-
-              // Gemini usage (cachedContentTokenCount populated when explicit cache hits).
-              // thoughtsTokenCount (thinking) is billed by Google at the output
-              // rate but is NOT part of candidatesTokenCount, so it must be added
-              // to outputTokens or the proxy under-charges (these are excluded from
-              // OpenAI/Anthropic here because their output_tokens already include it).
-              if (parsed.usageMetadata) {
-                inputTokens = parsed.usageMetadata.promptTokenCount || 0;
-                outputTokens = (parsed.usageMetadata.candidatesTokenCount || 0) + (parsed.usageMetadata.thoughtsTokenCount || 0);
-                cacheReadTokens = parsed.usageMetadata.cachedContentTokenCount || 0;
-              }
-
-              // Gemini native search: groundingMetadata signals a grounded
-              // (search-backed) response. The API does not expose a per-call
-              // search count, so treat a grounded response as one search.
-              if (parsed.candidates?.[0]?.groundingMetadata) {
-                nativeSearchCount = Math.max(nativeSearchCount, 1);
-              }
+              usage = applyUsageEvent(usage, JSON.parse(jsonStr));
             } catch {
               // Not valid JSON, skip
             }
           }
+
+          // Forward raw SSE to client
+          const encoded = encoder.encode(chunk);
+          if (!(await sendToClient(writer, encoded))) {
+            clientGone = true;
+            break;
+          }
+          forwardedBytes += encoded.byteLength;
         }
       } catch {
         // A mid-stream failure used to skip the settlement below entirely:
         // `try` had no `catch`, so the exception propagated past it and the
         // pre-debit stayed charged at the full estimate. Swallowing it here
         // keeps the settlement reachable; the client already sees the stream
-        // end, and the usage parsed so far is what gets billed.
+        // end.
       } finally {
         watchdog.clear();
         // Stop paying for an answer nobody is reading. No-op after a normal end.
         await reader.cancel().catch(() => {});
-        // close() rejects when the client has disconnected. Unguarded, that
-        // rejection skipped the settlement below on every stopped turn.
-        await writer.close().catch(() => {});
+        // Both reject when the client has disconnected. Unguarded, that
+        // rejection skipped the settlement below on every stopped turn. abort()
+        // for a client that left: close() would wait for it to read the rest.
+        await (clientGone ? writer.abort() : writer.close()).catch(() => {});
       }
 
       // Settle the pre-debit. Reached on every exit from the pump above.
       const latencyMs = Date.now() - apiCallStart;
-      const settlement = settlementFor({ inputTokens, outputTokens, forwardedBytes, clientGone });
-      if (settlement === "refund") {
+      const userChars = body.userParts && provider === "anthropic"
+        ? body.userParts.cachePrefix.length + body.userParts.variable.length
+        : body.message.length;
+      const billed = completeUsage(usage, { promptChars: body.system.length + userChars, nativeSearch });
+      const { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } = billed;
+      if (settlementFor({ usage, forwardedBytes, clientGone }) === "refund") {
         await refundPreDebit(env.DB, { rowId: preDebitRowId, userId, estimatedMicro });
-      }
-      if (settlement === "reconcile") {
-        let actualMicro = calcCostMicro(model, inputTokens, outputTokens);
-        // Anthropic cache cost: input_tokens excludes cache tokens, so the
-        // cache write (1.25x) and read (0.1x) must be billed explicitly or the
-        // proxy under-charges — especially with native web search, whose results
-        // land in cache_creation. OpenAI/Gemini already fold cached tokens into
-        // their token counts (billed via calcCostMicro), so they're excluded here
-        // to avoid double-counting.
-        if (provider === "anthropic") {
-          actualMicro += calcAnthropicCacheCostMicro(model, cacheCreationTokens, cacheReadTokens);
-        }
-        // Native search fee: add the per-search cost when this call used each
-        // provider's own web search tool. priorCount=0 keeps Gemini inside its
-        // monthly free tier (pre-launch single-user assumption); anthropic/openai
-        // have no free tier so each search is billed.
-        if (nativeSearch && nativeSearchCount > 0) {
-          actualMicro += nativeSearchCount * calcSearchCostMicro(nativeSearchPricingKey(provider), 0);
-        }
-        await reconcileUsage(env.DB, preDebitRowId, inputTokens, outputTokens, actualMicro, estimatedMicro);
+      } else {
+        await reconcileUsage(env.DB, preDebitRowId, inputTokens, outputTokens, usageCostMicro(model, billed, nativeSearch), estimatedMicro);
       }
 
       // Analytics log (best-effort)
