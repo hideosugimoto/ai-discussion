@@ -11,6 +11,7 @@ export const TOTAL_TIMEOUT_MS = 300_000;
 const IDLE_MESSAGE = "90秒間応答がなかったため中断しました";
 const TOTAL_MESSAGE = "5分以内に完了しなかったため中断しました";
 const TRUNCATED_MESSAGE = "出力の上限に達したため途中で切れました";
+const REFUSED_MESSAGE = "AIが安全上の理由で回答を控えました";
 const DISCONNECTED_MESSAGE = "通信が途中で切れました";
 
 // ChatGPT の本文。Chat Completions と Responses API（検索あり）で形が違う。
@@ -36,8 +37,8 @@ export function readStreamEvent(json) {
   return {
     text: json?.delta?.text || extractChatGPTChunk(json) || extractGeminiText(json),
     end: !!(stop || finish || geminiFinish || incomplete || json?.type === "response.completed" || json?.type === "message_stop"),
-    truncated: stop === "max_tokens" || finish === "length" || geminiFinish === "MAX_TOKENS" || incomplete,
-    error: failed ? String(failure?.message || json?.message || "AI側でエラーが発生しました").slice(0, 300) : "",
+    truncated: stop === "max_tokens" || stop === "model_context_window_exceeded" || finish === "length" || geminiFinish === "MAX_TOKENS" || incomplete,
+    error: stop === "refusal" ? REFUSED_MESSAGE : failed ? String(failure?.message || json?.message || "AI側でエラーが発生しました").slice(0, 300) : "",
   };
 }
 

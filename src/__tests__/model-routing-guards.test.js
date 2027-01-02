@@ -16,7 +16,9 @@
 //   4. A promo (`until`) with no `after` under-charges from the day it lapses.
 //      models.config.js documents this as a rule; it is enforced here for
 //      routed models and in model-pricing.test.js for the table as a whole.
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
+import * as config from "../models.config.js";
 import {
   MODE_MODELS,
   MODEL_PRICING,
@@ -98,5 +100,29 @@ describe("routed models are billable", () => {
       .filter(({ tag }) => !detectProvider(tag))
       .map(({ tag, where }) => `${where} = "${tag}"`);
     expect(unmapped).toEqual([]);
+  });
+});
+
+// 自動の価格登録はキャッシュ読取倍率を埋めない。5.6 は倍率の無いまま登録されており、
+// そのままルーティングすると既定の 0.1 倍で計上され、利用者の上限を倍の速さで削る。
+describe("routed Claude のキャッシュ読取倍率", () => {
+  // https://platform.claude.com/docs/en/about-claude/pricing （2027-01-02 確認）
+  const PUBLISHED = { "claude-opus-5-6": 0.05, "claude-sonnet-5-6": 0.05, "claude-opus-5-5": 0.05, "claude-sonnet-5-5": 0.05 };
+  const routed = Object.values(config.MODE_MODELS).map((m) => m.claude.tag);
+  it.each(routed)("%s は公式の倍率を確認済みで、設定と一致する", (tag) => {
+    expect(PUBLISHED[tag]).toBeDefined();
+    expect(config.anthropicCacheReadMultiplier(tag)).toBe(PUBLISHED[tag]);
+  });
+});
+
+// LP の上限表記は手書きなので、実際の設定とずれる（2027-01-02 まで $5 / $10 と表示していた）。
+describe("LP の月間上限の表記", () => {
+  it("wrangler.toml の設定と一致する", () => {
+    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+    const toml = read("wrangler.toml");
+    const limit = (name) => Number(toml.match(new RegExp(`^${name} = "([\\d.]+)"`, "m"))[1]);
+    expect(read("public/lp.html")).toContain(
+      `Premium は月 $${limit("MONTHLY_COST_LIMIT_USD")} 相当、Plus は月 $${limit("MONTHLY_COST_LIMIT_USD_PLUS")} 相当`,
+    );
   });
 });
