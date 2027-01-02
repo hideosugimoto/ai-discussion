@@ -1,4 +1,6 @@
 import { sanitizeLedger, sanitizeOpenItems } from "./research/ledger";
+import { sanitizeActionPlan, sanitizeRolling, sanitizeSources, sanitizeVerdict } from "./lib/discussionRecord";
+import { settleMessage } from "./lib/transcript";
 
 const DB_NAME = "ai-discussion-history";
 const DB_VERSION = 1;
@@ -22,12 +24,13 @@ function openDB() {
 
 function validateMessage(m) {
   if (typeof m !== "object" || m === null) return null;
-  return {
+  return settleMessage({
     modelId: typeof m.modelId === "string" ? m.modelId : "unknown",
     text: typeof m.text === "string" ? m.text.slice(0, 50000) : "",
     error: typeof m.error === "string" ? m.error : null,
-    loading: false,
-  };
+    loading: m.loading === true,
+    ...(m.stopped === true ? { stopped: true } : {}),
+  });
 }
 
 function validateRound(round) {
@@ -40,6 +43,9 @@ function validateRound(round) {
       ? round.userIntervention.slice(0, 1000)
       : "",
     isConclusion: round.isConclusion === true,
+    // どのモードで実行したラウンドか。再試行を同じ条件で行うために残す。
+    discussionMode: typeof round.discussionMode === "string" ? round.discussionMode : null,
+    searchSources: sanitizeSources(round.searchSources),
     // 調査モード: facts this round added to the ledger, and what it could not
     // confirm. Persisted per round (not as one blob) so the ledger is always
     // reconstructible from the rounds — reload, history, and cloud sync then
@@ -80,13 +86,17 @@ function validateDiscussion(data) {
       : { claude: "", chatgpt: "", gemini: "" },
     researchPlan: validatePlan(data.researchPlan),
     researchReport: typeof data.researchReport === "string" ? data.researchReport.slice(0, 60000) : "",
+    verdict: sanitizeVerdict(data.verdict),
+    actionPlan: sanitizeActionPlan(data.actionPlan),
+    rollingSummary: sanitizeRolling(data.rollingSummary, validDiscussion.length),
     createdAt: typeof data.createdAt === "string" ? data.createdAt : new Date().toISOString(),
     roundCount: validDiscussion.length,
   };
 }
 
-export async function saveDiscussion(topic, discussion, summaries, mode, discussionMode, personas, existingId, conclusionTarget, research) {
+export async function saveDiscussion(record) {
   const db = await openDB();
+  const existingId = record.id;
   const id = existingId || crypto.randomUUID();
 
   let createdAt = new Date().toISOString();
@@ -101,17 +111,9 @@ export async function saveDiscussion(topic, discussion, summaries, mode, discuss
   }
 
   const entry = validateDiscussion({
+    ...record,
     id,
-    topic,
-    discussion,
-    summaries,
-    mode,
-    discussionMode,
-    conclusionTarget,
-    personas,
     createdAt,
-    researchPlan: research?.plan || null,
-    researchReport: research?.report || "",
   });
   if (!entry) throw new Error("Invalid discussion data");
 

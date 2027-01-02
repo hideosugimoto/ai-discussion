@@ -2,6 +2,7 @@ import { useState, useRef, useLayoutEffect } from "react";
 import { MODELS } from "../constants";
 import ModelBadge from "./ModelBadge";
 import Markdown from "./Markdown";
+import { isIncomplete } from "../lib/transcript";
 
 const FALLBACK_MODEL = { name:"?", color:"var(--text2)", dimColor:"var(--border)", bg:"var(--surface)", icon:"?" };
 
@@ -9,10 +10,11 @@ const FALLBACK_MODEL = { name:"?", color:"var(--text2)", dimColor:"var(--border)
 // require endless scrolling (especially on mobile, where the 3 AIs stack).
 const CLAMP_PX = 460;
 
-export default function MessageBubble({ msg, isNew, persona, stance }) {
+export default function MessageBubble({ msg, isNew, persona, stance, onRetry }) {
   const model = MODELS.find((m) => m.id === msg.modelId) ?? FALLBACK_MODEL;
   const isStreaming = msg.loading && msg.text;
-  const isFinal = !msg.loading && !!msg.text && !msg.error;
+  const isFinal = !msg.loading && !!msg.text;
+  const incomplete = !msg.loading && isIncomplete(msg);
 
   const contentRef = useRef(null);
   const [overflowing, setOverflowing] = useState(false);
@@ -46,9 +48,7 @@ export default function MessageBubble({ msg, isNew, persona, stance }) {
         </div>
       )}
       <div className="msg-bubble" style={{ background:model.bg, border:`1px solid ${model.dimColor}`, borderLeft:`3px solid ${model.color}`, borderRadius:"0 10px 10px 10px", padding:"12px 16px", color:"var(--text)", fontSize:13.5, lineHeight:1.8, minHeight:48 }}>
-        {msg.error
-          ? <span style={{ color:"var(--error)" }}>⚠ {msg.error}</span>
-          : msg.text
+        {msg.text
           ? (isStreaming
               ? <span style={{ whiteSpace:"pre-wrap" }}>{msg.text}<span style={{ animation:"blink 1s infinite", marginLeft:2 }}>▍</span></span>
               : (
@@ -69,8 +69,25 @@ export default function MessageBubble({ msg, isNew, persona, stance }) {
                   )}
                 </>
               ))
+          : msg.error
+          ? <span style={{ color:"var(--error)" }}>⚠ {msg.error}</span>
           : <span style={{ color:"var(--text3)", animation:"pulse 1.2s infinite" }}>考えています...</span>
         }
+        {incomplete && (msg.text || onRetry) && (
+          <div style={{ marginTop:10, display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
+            {msg.text && (
+              <span style={{ fontSize:12, color:msg.error ? "var(--error)" : "var(--text2)" }}>
+                {msg.error ? `⚠ 途中で途切れました: ${msg.error}` : "⏹ 途中で停止しました"}
+              </span>
+            )}
+            {onRetry && (
+              <button onClick={onRetry} aria-label={`${model.name}の発言を再試行`} title="この発言だけをもう一度生成します"
+                style={{ minHeight:36, padding:"6px 14px", background:"none", border:`1px solid ${model.color}`, borderRadius:18, color:"var(--text)", cursor:"pointer", fontSize:12, fontWeight:600 }}>
+                🔁 再試行
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -148,6 +148,7 @@ export function sanitizeForSharing(rawDataJson) {
               modelId: typeof m.modelId === "string" ? m.modelId : "unknown",
               text: typeof m.text === "string" ? m.text : "",
               error: typeof m.error === "string" ? m.error : null,
+              ...(m.stopped === true ? { stopped: true } : {}),
             };
           })
           .filter(Boolean)
